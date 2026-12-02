@@ -141,3 +141,41 @@ func resolveFieldConstant(t *testing.T, name string, expressions map[string]ast.
 		return 0
 	}
 }
+
+func TestNVLinkGPULinkCountAndSpeedFields(t *testing.T) {
+	cases := []struct {
+		name string
+		id   Short
+	}{
+		{"DCGM_FI_DEV_NVLINK_ACTIVE_COUNT", DCGM_FI_DEV_NVLINK_ACTIVE_COUNT},
+		{"DCGM_FI_DEV_NVLINK_INACTIVE_COUNT", DCGM_FI_DEV_NVLINK_INACTIVE_COUNT},
+		{"DCGM_FI_DEV_NVLINK_TOTAL_COUNT", DCGM_FI_DEV_NVLINK_TOTAL_COUNT},
+		{"DCGM_FI_DEV_NVLINK_LINK_SPEED_BYTES_PER_SECOND", DCGM_FI_DEV_NVLINK_LINK_SPEED_BYTES_PER_SECOND},
+	}
+
+	expectedIDs := map[string]Short{
+		"DCGM_FI_DEV_NVLINK_ACTIVE_COUNT":                1717,
+		"DCGM_FI_DEV_NVLINK_INACTIVE_COUNT":              1718,
+		"DCGM_FI_DEV_NVLINK_TOTAL_COUNT":                 1719,
+		"DCGM_FI_DEV_NVLINK_LINK_SPEED_BYTES_PER_SECOND": 1720,
+	}
+
+	for _, tc := range cases {
+		if tc.id != expectedIDs[tc.name] {
+			t.Errorf("%s = %d, want %d", tc.name, tc.id, expectedIDs[tc.name])
+		}
+		got, ok := GetFieldID(tc.name)
+		if !ok || got != tc.id {
+			t.Errorf("GetFieldID(%q) = (%d, %v), want (%d, true)", tc.name, got, ok, tc.id)
+		}
+		if !IsCurrentField(tc.name) {
+			t.Errorf("IsCurrentField(%q) = false, want true", tc.name)
+		}
+		if !FieldSupportsEntityGroup(tc.id, FE_GPU, FE_GPU) {
+			t.Errorf("FieldSupportsEntityGroup(%s, FE_GPU, FE_GPU) = false, want true", tc.name)
+		}
+		if FieldSupportsEntityGroup(tc.id, FE_GPU, FE_LINK) {
+			t.Errorf("FieldSupportsEntityGroup(%s, FE_GPU, FE_LINK) = true, want false", tc.name)
+		}
+	}
+}
