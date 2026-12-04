@@ -576,11 +576,19 @@ func generateOutput(data TemplateData, outputPath string) error {
 	if err != nil {
 		return fmt.Errorf("failed to create output file: %w", err)
 	}
-	defer file.Close()
+	return writeGeneratedOutput(tmpl, data, file)
+}
 
-	// Execute template
-	err = tmpl.Execute(file, data)
-	if err != nil {
+// writeGeneratedOutput executes the template and closes the generated file.
+// It joins write and close errors when both fail.
+func writeGeneratedOutput(tmpl *template.Template, data TemplateData, file io.WriteCloser) (err error) {
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("failed to close output file: %w", closeErr))
+		}
+	}()
+
+	if err := tmpl.Execute(file, data); err != nil {
 		return fmt.Errorf("failed to execute template: %w", err)
 	}
 

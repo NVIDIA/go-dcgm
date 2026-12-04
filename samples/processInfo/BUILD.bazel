@@ -1,4 +1,4 @@
-load("@rules_go//go:def.bzl", "go_binary", "go_library")
+load("@rules_go//go:def.bzl", "go_binary", "go_library", "go_test")
 
 go_library(
     name = "processInfo_lib",
@@ -15,4 +15,14 @@ go_binary(
     name = "processInfo",
     embed = [":processInfo_lib"],
     visibility = ["//visibility:public"],
+)
+
+go_test(
+    name = "processInfo_test",
+    srcs = ["main_test.go"],
+    embed = [":processInfo_lib"],
+    deps = [
+        "//pkg/dcgm",
+        "@com_github_stretchr_testify//require",
+    ],
 )

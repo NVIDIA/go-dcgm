@@ -2,7 +2,9 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"log"
+	"os"
 	"strings"
 
 	"github.com/NVIDIA/go-dcgm/pkg/dcgm"
@@ -23,24 +25,23 @@ Legend:
 
 // main prints a topology matrix similar to nvidia-smi topo -m.
 func main() {
-	if err := run(); err != nil {
+	if err := run(os.Stdout, func() (func(), error) { return dcgm.Init(dcgm.Embedded) },
+		dcgm.GetSupportedDevices, dcgm.GetDeviceTopology, dcgm.GetDeviceInfo); err != nil {
 		log.Fatal(err)
 	}
 }
 
 // run reads supported GPUs and prints their peer links and CPU affinities.
-func run() error {
-	// choose dcgm hostengine running mode
-	// 1. dcgm.Embedded
-	// 2. dcgm.Standalone
-	// 3. dcgm.StartHostengine
-	cleanup, err := dcgm.Init(dcgm.Embedded)
+func run(out io.Writer, openSession func() (func(), error), supportedDevices func() ([]uint, error),
+	deviceTopology func(uint) ([]dcgm.P2PLink, error), deviceInfo func(uint) (dcgm.Device, error),
+) error {
+	cleanup, err := openSession()
 	if err != nil {
 		return fmt.Errorf("initialize DCGM: %w", err)
 	}
 	defer cleanup()
 
-	gpus, err := dcgm.GetSupportedDevices()
+	gpus, err := supportedDevices()
 	if err != nil {
 		return fmt.Errorf("discover supported GPUs: %w", err)
 	}
@@ -50,24 +51,30 @@ func run() error {
 		headers[column] = fmt.Sprintf("GPU%d", gpu)
 	}
 
-	fmt.Print(formatTopologyRow("", headers, "CPUAffinity"))
+	if _, err := io.WriteString(out, formatTopologyRow("", headers, "CPUAffinity")); err != nil {
+		return fmt.Errorf("write topology headers: %w", err)
+	}
 
 	for _, gpu := range gpus {
-		links, err := dcgm.GetDeviceTopology(gpu)
+		links, err := deviceTopology(gpu)
 		if err != nil {
 			return fmt.Errorf("read topology for GPU %d: %w", gpu, err)
 		}
 
-		deviceInfo, err := dcgm.GetDeviceInfo(gpu)
+		device, err := deviceInfo(gpu)
 		if err != nil {
 			return fmt.Errorf("read device information for GPU %d: %w", gpu, err)
 		}
 
-		fmt.Print(formatTopologyRow(fmt.Sprintf("GPU%d", gpu),
-			topologyCells(gpus, gpu, links), deviceInfo.CPUAffinity))
+		row := formatTopologyRow(fmt.Sprintf("GPU%d", gpu), topologyCells(gpus, gpu, links), device.CPUAffinity)
+		if _, err := io.WriteString(out, row); err != nil {
+			return fmt.Errorf("write topology for GPU %d: %w", gpu, err)
+		}
 	}
 
-	fmt.Println(legend)
+	if _, err := fmt.Fprintln(out, legend); err != nil {
+		return fmt.Errorf("write topology legend: %w", err)
+	}
 	return nil
 }
 

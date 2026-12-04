@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"os"
 	"time"
@@ -18,33 +20,71 @@ import (
 //     bazel run //samples/processInfo -- -pid PID
 func main() {
 	process := flag.Uint("pid", 0, "Provide pid to get this process information.")
+	flag.Parse()
 
-	cleanup, err := dcgm.Init(dcgm.Embedded)
-	if err != nil {
+	if err := run(*process); err != nil {
 		log.Panicln(err)
+	}
+}
+
+// processInfoOps lists the operations used to query and print process information.
+type processInfoOps struct {
+	initSession    func() (func(), error)
+	watchPidFields func() (dcgm.GroupHandle, error)
+	getProcessInfo func(dcgm.GroupHandle, uint) ([]dcgm.ProcessInfo, error)
+	destroyGroup   func(dcgm.GroupHandle) error
+	wait           func(time.Duration)
+	write          func(dcgm.ProcessInfo) error
+}
+
+// run uses the embedded DCGM session and stdout for one process-info query.
+func run(pid uint) error {
+	return runWithOps(pid, processInfoOps{
+		initSession: func() (func(), error) {
+			return dcgm.Init(dcgm.Embedded)
+		},
+		watchPidFields: dcgm.WatchPidFields,
+		getProcessInfo: dcgm.GetProcessInfo,
+		destroyGroup:   dcgm.DestroyGroup,
+		wait:           time.Sleep,
+		write: func(info dcgm.ProcessInfo) error {
+			return processoutput.Write(os.Stdout, info)
+		},
+	})
+}
+
+// runWithOps acquires a DCGM session reference and creates a watched group for one query.
+// It destroys the group before shutdown and combines query, output, and cleanup errors.
+func runWithOps(pid uint, ops processInfoOps) (err error) {
+	cleanup, err := ops.initSession()
+	if err != nil {
+		return fmt.Errorf("initialize DCGM: %w", err)
 	}
 	defer cleanup()
 
-	// Request DCGM to start recording stats for GPU process fields
-	group, err := dcgm.WatchPidFields()
+	group, err := ops.watchPidFields()
 	if err != nil {
-		log.Panicln(err)
+		return fmt.Errorf("watch process fields: %w", err)
 	}
+	defer func() {
+		if cleanupErr := ops.destroyGroup(group); cleanupErr != nil {
+			err = errors.Join(err, fmt.Errorf("destroy process-info group: %w", cleanupErr))
+		}
+	}()
 
-	// Before retrieving process stats, wait few seconds for watches to be enabled and collect data
 	log.Println("Enabling DCGM watches to start collecting process stats. This may take a few seconds....")
-	time.Sleep(3000 * time.Millisecond)
+	ops.wait(3 * time.Second)
 
-	flag.Parse()
-
-	pidInfo, err := dcgm.GetProcessInfo(group, *process)
+	pidInfo, err := ops.getProcessInfo(group, pid)
 	if err != nil {
-		log.Panicln(err)
+		return fmt.Errorf("get process info: %w", err)
 	}
 
 	for i := range pidInfo {
-		if err = processoutput.Write(os.Stdout, pidInfo[i]); err != nil {
-			log.Panicln("Template error:", err)
+		if err := ops.write(pidInfo[i]); err != nil {
+			return fmt.Errorf("write process info: %w", err)
 		}
 	}
+
+	return nil
 }

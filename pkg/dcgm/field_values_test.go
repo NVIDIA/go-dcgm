@@ -66,7 +66,7 @@ func TestGetValuesSince(t *testing.T) {
 	require.NoError(t, err)
 
 	defer func() {
-		_ = FieldGroupDestroy(fieldsGroup)
+		require.NoError(t, FieldGroupDestroy(fieldsGroup))
 	}()
 
 	var values []FieldValue_v2
@@ -119,7 +119,7 @@ func TestGetValuesSince(t *testing.T) {
 		values, nextTime, err = GetValuesSince(group, fieldsGroup, time.Time{})
 		require.NoError(t, err)
 		assert.Greater(t, nextTime, time.Time{})
-		assert.Len(t, values, expectedInjectedValuesCount)
+		require.Len(t, values, expectedInjectedValuesCount)
 		assert.Equal(t, FE_GPU, values[0].EntityGroupId)
 		assert.Equal(t, gpu, values[0].EntityID)
 		assert.Equal(t, DCGM_FI_DEV_XID_ERRORS, values[0].FieldID)

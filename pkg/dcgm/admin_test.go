@@ -132,6 +132,91 @@ func TestShutdownWithCallsClosesLibraryAfterStop(t *testing.T) {
 	}
 }
 
+func TestNativeTeardownRunsEveryStageAndPreservesErrors(t *testing.T) {
+	firstErr := &Error{msg: "first stage failed", Code: 1}
+	secondErr := &Error{msg: "second stage failed", Code: 2}
+	operations := []struct {
+		name          string
+		firstContext  string
+		secondContext string
+		call          func(func() error, func() error) error
+	}{
+		{
+			name:          "embedded",
+			firstContext:  "error stopping nv-hostengine",
+			secondContext: "error shutting down DCGM",
+			call:          stopEmbeddedWithCalls,
+		},
+		{
+			name:          "standalone",
+			firstContext:  "error disconnecting from nv-hostengine",
+			secondContext: "error shutting down DCGM",
+			call:          disconnectStandaloneWithCalls,
+		},
+	}
+	failures := []struct {
+		name      string
+		firstErr  error
+		secondErr error
+	}{
+		{name: "success"},
+		{name: "first stage fails", firstErr: firstErr},
+		{name: "second stage fails", secondErr: secondErr},
+		{name: "both stages fail", firstErr: firstErr, secondErr: secondErr},
+	}
+
+	for _, operation := range operations {
+		for _, failure := range failures {
+			t.Run(operation.name+"/"+failure.name, func(t *testing.T) {
+				var order []string
+				err := operation.call(
+					func() error {
+						order = append(order, "first")
+						return failure.firstErr
+					},
+					func() error {
+						order = append(order, "second")
+						return failure.secondErr
+					},
+				)
+
+				require.Equal(t, []string{"first", "second"}, order)
+				if failure.firstErr == nil && failure.secondErr == nil {
+					require.NoError(t, err)
+					return
+				}
+
+				if failure.firstErr != nil {
+					require.ErrorContains(t, err, operation.firstContext)
+				}
+				if failure.secondErr != nil {
+					require.ErrorContains(t, err, operation.secondContext)
+				}
+
+				if failure.firstErr != nil && failure.secondErr != nil {
+					var joined interface{ Unwrap() []error }
+					require.ErrorAs(t, err, &joined)
+					require.Len(t, joined.Unwrap(), 2)
+					for i, cause := range joined.Unwrap() {
+						var nativeErr *Error
+						require.ErrorAs(t, cause, &nativeErr)
+						require.Equal(t, i+1, int(nativeErr.Code))
+					}
+					return
+				}
+
+				want := failure.firstErr
+				if want == nil {
+					want = failure.secondErr
+				}
+				var nativeErr *Error
+				require.ErrorAs(t, err, &nativeErr)
+				require.Same(t, want, nativeErr)
+			})
+		}
+	}
+}
+
 func TestStandaloneConnectionArgsUsesV3ForSupportedConnectionStrings(t *testing.T) {
 	tests := []struct {
 		name string

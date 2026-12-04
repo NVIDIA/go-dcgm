@@ -74,7 +74,7 @@ func TestNativeFailuresRetainStatus(t *testing.T) {
 		{"unwatch fields", "error unwatching fields: ", func() error { return UnwatchFields(FieldHandle{}, GroupHandle{}) }},
 		{"watch field value", "error watching field value: ", func() error { return WatchFieldValue(0, DCGM_FI_DEV_GPU_TEMP, time.Second, time.Second, 0) }},
 		{"unwatch field value", "error unwatching field value: ", func() error { return UnwatchFieldValue(0, DCGM_FI_DEV_GPU_TEMP, false) }},
-		{"latest values", "error watching fields: ", func() error { _, err := GetLatestValuesForFields(0, []Short{DCGM_FI_DEV_GPU_TEMP}); return err }},
+		{"latest values", "error reading latest field values: ", func() error { _, err := GetLatestValuesForFields(0, []Short{DCGM_FI_DEV_GPU_TEMP}); return err }},
 		{"refresh fields", "", UpdateAllFields},
 		{"values since", "dcgmGetValuesSince_v2: ", func() error {
 			_, _, err := GetValuesSince(GroupHandle{}, FieldHandle{}, time.Time{})

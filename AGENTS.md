@@ -71,7 +71,7 @@ These need a host with a GPU and the DCGM runtime:
 ```sh
 task test:gpu:prereqs      # nvidia-smi, libdcgm.so.4, and DCGM finds a GPU
 task test:integration      # integration suite without diagnostics; runs the prereq check first
-task test:race             # same as task test:integration RACE=true
+task test:race             # integration suite with the race detector
 task test:diagnostics      # diagnostic tests; runs the prereq check first
 ```
 
@@ -115,9 +115,11 @@ Run containers that write into the checkout with
 
 ## Tests
 
-- `pkg/dcgm` has four Bazel test targets. `dcgm_unit_test` needs no GPU and
-  uses gomock in place of calls to the DCGM C library. `dcgm_integration_test`
-  and `dcgm_diagnostics_test` select the Go binding tests that need a GPU. `dcgm_test` is
+- `pkg/dcgm` has five Bazel test targets. `dcgm_unit_test` uses gomock in place of
+  calls to the DCGM C library. `dcgm_native_unit_test` uses C fixtures to
+  exercise the native adapters. Both run without a GPU or installed DCGM.
+  `dcgm_integration_test` and `dcgm_diagnostics_test` select the Go binding
+  tests that need a GPU. `dcgm_test` is
   the broader runtime target, including opt-in driver checks. Add each
   new test file to the targets that need it in `pkg/dcgm/BUILD.bazel`.
   List unit-only sources in the `gazelle:exclude` directives at the top.

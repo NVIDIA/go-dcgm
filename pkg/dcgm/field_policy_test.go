@@ -208,6 +208,56 @@ func TestSubscribeFieldPolicyWithCallsClosesThroughAPI(t *testing.T) {
 	require.False(t, open)
 }
 
+func TestFieldPolicySubscriptionCloseRetriesTransientUnregisterError(t *testing.T) {
+	registry := newFieldPolicySubscriptionRegistry()
+	unregisterErr := errors.New("temporary unregister failure")
+	m := NewMockFieldPolicyEventCalls(gomock.NewController(t))
+	key := fieldPolicySubscriptionKey{fieldID: 203, policyID: 4}
+	gomock.InOrder(
+		m.EXPECT().registerFieldPolicyNative(key.fieldID, key.policyID, uint64(1)).Return(nil),
+		m.EXPECT().unregisterFieldPolicyNative(key.fieldID, key.policyID).Return(unregisterErr),
+		m.EXPECT().unregisterFieldPolicyNative(key.fieldID, key.policyID).Return(nil),
+	)
+
+	subscription, err := subscribeFieldPolicyWithCalls(m, registry, key.fieldID, key.policyID, 1)
+	require.NoError(t, err)
+
+	require.ErrorIs(t, subscription.Close(), unregisterErr)
+	require.Len(t, registry.subscriptions, 1)
+	require.Equal(t, subscription.id, registry.byKey[key])
+
+	violation := FieldPolicyViolation{PolicyID: key.policyID, FieldID: key.fieldID}
+	registry.deliver(subscription.id, violation)
+	select {
+	case got, open := <-subscription.Violations:
+		require.True(t, open)
+		require.Equal(t, violation, got)
+	default:
+		t.Fatal("field-policy violation was not delivered")
+	}
+
+	require.NoError(t, subscription.Close())
+	require.Empty(t, registry.subscriptions)
+	require.Empty(t, registry.byKey)
+	select {
+	case _, open := <-subscription.Violations:
+		require.False(t, open)
+	default:
+		t.Fatal("Close returned before closing the violation channel")
+	}
+
+	registry.deliver(subscription.id, violation)
+	select {
+	case got, open := <-subscription.Violations:
+		assert.False(t, open)
+		assert.Zero(t, got)
+	default:
+	}
+
+	var nilSubscription *FieldPolicySubscription
+	require.NoError(t, nilSubscription.Close())
+}
+
 func TestCopyGoStringToCCharsPreservesUTF8(t *testing.T) {
 	assert.Equal(t, "温度-policy", fieldPolicyNameForTest("温度-policy"))
 }

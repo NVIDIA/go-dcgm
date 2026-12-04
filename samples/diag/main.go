@@ -1,11 +1,14 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"text/template"
+	"time"
 
 	"github.com/NVIDIA/go-dcgm/pkg/dcgm"
 )
@@ -41,37 +44,60 @@ func newDiagOutputTemplate() *template.Template {
 	return template.Must(template.New("Diag").Funcs(template.FuncMap{"entity": entityLabel}).Parse(diagOutput))
 }
 
-func main() {
-	testName := flag.String("test", "", "named diagnostic test (default: quick diagnostic level)")
-	parameter := flag.String("parameter", "", "testName.parameterName=value")
-	timeout := flag.Duration("timeout", 0, "diagnostic timeout with a unit, e.g. 90s; must be whole seconds (named test only)")
-	flag.Parse()
-	if *testName == "" && (*parameter != "" || *timeout != 0) {
-		log.Fatal("-parameter and -timeout require -test")
-	}
+type diagOptions struct {
+	testName, parameter string
+	timeout             time.Duration
+}
 
-	cleanup, err := dcgm.Init(dcgm.Embedded)
-	if err != nil {
+func (opts diagOptions) validate() error {
+	if opts.testName == "" && (opts.parameter != "" || opts.timeout != 0) {
+		return errors.New("-parameter and -timeout require -test")
+	}
+	return nil
+}
+
+func main() {
+	var opts diagOptions
+	flag.StringVar(&opts.testName, "test", "", "named diagnostic test (default: quick diagnostic level)")
+	flag.StringVar(&opts.parameter, "parameter", "", "testName.parameterName=value")
+	flag.DurationVar(&opts.timeout, "timeout", 0, "diagnostic timeout with a unit, e.g. 90s; must be whole seconds (named test only)")
+	flag.Parse()
+	if err := opts.validate(); err != nil {
+		log.Fatal(err)
+	}
+	if err := run(os.Stdout, opts, func() (func(), error) { return dcgm.Init(dcgm.Embedded) },
+		dcgm.RunDiag, dcgm.ActionValidate); err != nil {
 		log.Panicln(err)
+	}
+}
+
+func run(out io.Writer, opts diagOptions, openSession func() (func(), error),
+	quick func(dcgm.DiagType, dcgm.GroupHandle) (dcgm.DiagResults, error),
+	named func(dcgm.DiagnosticRequest) (dcgm.DiagResults, error),
+) error {
+	cleanup, err := openSession()
+	if err != nil {
+		return fmt.Errorf("initialize DCGM: %w", err)
 	}
 	defer cleanup()
 
-	var dr dcgm.DiagResults
-	if *testName == "" {
-		dr, err = dcgm.RunDiag(dcgm.DiagQuick, dcgm.GroupAllGPUs())
+	var results dcgm.DiagResults
+	operation := "run quick diagnostic"
+	if opts.testName == "" {
+		results, err = quick(dcgm.DiagQuick, dcgm.GroupAllGPUs())
 	} else {
-		request := dcgm.DiagnosticRequest{TestNames: []string{*testName}, Timeout: *timeout}
-		if *parameter != "" {
-			request.TestParameters = []string{*parameter}
+		operation = "run named diagnostic"
+		request := dcgm.DiagnosticRequest{TestNames: []string{opts.testName}, Timeout: opts.timeout}
+		if opts.parameter != "" {
+			request.TestParameters = []string{opts.parameter}
 		}
-		dr, err = dcgm.ActionValidate(request)
+		results, err = named(request)
 	}
 	if err != nil {
-		log.Panicln(err)
+		return fmt.Errorf("%s: %w", operation, err)
 	}
-
-	t := newDiagOutputTemplate()
-	if err = t.Execute(os.Stdout, dr); err != nil {
-		log.Panicln("Template error:", err)
+	if err := newDiagOutputTemplate().Execute(out, results); err != nil {
+		return fmt.Errorf("write diagnostic results: %w", err)
 	}
+	return nil
 }

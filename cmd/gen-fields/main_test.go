@@ -18,11 +18,13 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"text/template"
 )
 
 func writeHeader(t *testing.T, contents string) string {
@@ -1122,5 +1124,70 @@ func TestParseHeaderSkipsDoxygenTags(t *testing.T) {
 				t.Fatalf("fields = %+v", fields)
 			}
 		})
+	}
+}
+
+// testWriteCloser lets generator tests supply write and close failures.
+type testWriteCloser struct {
+	writeErr   error
+	closeErr   error
+	closeCalls int
+}
+
+// Write returns the configured error or accepts all bytes.
+func (w *testWriteCloser) Write(p []byte) (int, error) {
+	if w.writeErr != nil {
+		return 0, w.writeErr
+	}
+	return len(p), nil
+}
+
+// Close counts the call and returns the configured close error.
+func (w *testWriteCloser) Close() error {
+	w.closeCalls++
+	return w.closeErr
+}
+
+// TestWriteGeneratedOutputReportsCloseFailure checks that a close error fails generation.
+func TestWriteGeneratedOutputReportsCloseFailure(t *testing.T) {
+	tmpl, err := template.New("test").Parse("generated output")
+	if err != nil {
+		t.Fatalf("parse test template: %v", err)
+	}
+
+	closeErr := errors.New("close failed")
+	file := &testWriteCloser{closeErr: closeErr}
+	err = writeGeneratedOutput(tmpl, TemplateData{}, file)
+	if !errors.Is(err, closeErr) {
+		t.Fatalf("error %v does not retain close failure", err)
+	}
+	if !strings.Contains(err.Error(), "failed to close output file") {
+		t.Errorf("error %q does not identify output close", err)
+	}
+	if file.closeCalls != 1 {
+		t.Errorf("close called %d times, want 1", file.closeCalls)
+	}
+}
+
+// TestWriteGeneratedOutputJoinsWriteAndCloseFailures checks that both errors
+// remain discoverable.
+func TestWriteGeneratedOutputJoinsWriteAndCloseFailures(t *testing.T) {
+	tmpl, err := template.New("test").Parse("generated output")
+	if err != nil {
+		t.Fatalf("parse test template: %v", err)
+	}
+
+	writeErr := errors.New("write failed")
+	closeErr := errors.New("close failed")
+	file := &testWriteCloser{writeErr: writeErr, closeErr: closeErr}
+	err = writeGeneratedOutput(tmpl, TemplateData{}, file)
+	if !errors.Is(err, writeErr) {
+		t.Errorf("error %v does not retain write failure", err)
+	}
+	if !errors.Is(err, closeErr) {
+		t.Errorf("error %v does not retain close failure", err)
+	}
+	if file.closeCalls != 1 {
+		t.Errorf("close called %d times, want 1", file.closeCalls)
 	}
 }

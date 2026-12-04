@@ -49,6 +49,28 @@ func TestSubscribePolicyWithCallsRollsBack(t *testing.T) {
 	}
 }
 
+func TestSubscribePolicyWithCallsPreCanceledDoesNotRegister(t *testing.T) {
+	dispatcher := newPolicyDispatcher()
+	m := NewMockPolicyRegistrationCalls(gomock.NewController(t))
+	group := policyTestGroupHandle(56)
+	condition, ok := policyConditionMask(XidPolicy)
+	require.True(t, ok)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	setupCalled := false
+	_, err := subscribePolicyWithCalls(m, dispatcher, ctx, group, condition, 1, func() error {
+		setupCalled = true
+		return nil
+	})
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.False(t, setupCalled)
+	assert.Empty(t, dispatcher.subscriptions)
+	assert.Empty(t, dispatcher.registrations)
+	assert.Empty(t, dispatcher.registeredByGroup)
+}
+
 // TestSubscribePolicyWithCallsUnregistersOnCancel checks that cancellation
 // unregisters the DCGM callback and closes the subscription channel.
 func TestSubscribePolicyWithCallsUnregistersOnCancel(t *testing.T) {
@@ -352,6 +374,134 @@ func TestPolicyDispatcherClearRegistrationKeepsStateOnUnregisterFailure(t *testi
 	assert.Equal(t, violation, receivePolicyViolation(t, next))
 }
 
+func TestPolicyDispatcherUnsubscribeRetriesTransientFailure(t *testing.T) {
+	dispatcher := newPolicyDispatcher()
+	group := policyTestGroupHandle(1014)
+	xidCondition, ok := policyConditionMask(XidPolicy)
+	require.True(t, ok)
+
+	subID, ch, registration := dispatcher.addSubscription(group, xidCondition, 1)
+	require.NotNil(t, registration)
+
+	var calls int
+	dispatcher.unsubscribe(subID, func(gotGroup GroupHandle, condition uint32) error {
+		calls++
+		assert.Equal(t, group.GetHandle(), gotGroup.GetHandle())
+		assert.Equal(t, uint32(xidCondition), condition)
+		if calls == 1 {
+			return errors.New("temporary unregister failure")
+		}
+		return nil
+	})
+
+	require.Equal(t, 2, calls)
+	select {
+	case _, open := <-ch:
+		require.False(t, open)
+	default:
+		t.Fatal("unsubscribe returned before closing the listener channel")
+	}
+
+	dispatcher.mu.Lock()
+	assert.Empty(t, dispatcher.subscriptions)
+	assert.Empty(t, dispatcher.registrations)
+	assert.Empty(t, dispatcher.registeredByGroup)
+	dispatcher.mu.Unlock()
+
+	dispatcher.unsubscribe(subID, func(GroupHandle, uint32) error {
+		calls++
+		return nil
+	})
+	assert.Equal(t, 2, calls)
+}
+
+func TestPolicyDispatcherUnsubscribeStopsRetryAfterDisconnect(t *testing.T) {
+	for _, test := range []struct {
+		name      string
+		firstErr  error
+		retryErr  error
+		wantCalls int
+	}{
+		{name: "uninitialized", firstErr: &Error{Code: DCGM_ST_UNINITIALIZED}, wantCalls: 1},
+		{name: "disconnected", firstErr: &Error{Code: DCGM_ST_CONNECTION_NOT_VALID}, wantCalls: 1},
+		{name: "disconnected after retry", firstErr: errors.New("temporary unregister failure"), retryErr: &Error{Code: DCGM_ST_CONNECTION_NOT_VALID}, wantCalls: 2},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			dispatcher := newPolicyDispatcher()
+			group := policyTestGroupHandle(1015)
+			xidCondition, ok := policyConditionMask(XidPolicy)
+			require.True(t, ok)
+
+			subID, ch, registration := dispatcher.addSubscription(group, xidCondition, 1)
+			require.NotNil(t, registration)
+
+			var calls int
+			dispatcher.unsubscribe(subID, func(gotGroup GroupHandle, condition uint32) error {
+				calls++
+				assert.Equal(t, group.GetHandle(), gotGroup.GetHandle())
+				assert.Equal(t, uint32(xidCondition), condition)
+				if calls == 1 {
+					return test.firstErr
+				}
+				return test.retryErr
+			})
+
+			require.Equal(t, test.wantCalls, calls)
+			select {
+			case _, open := <-ch:
+				require.False(t, open)
+			default:
+				t.Fatal("unsubscribe returned before closing the listener channel")
+			}
+
+			dispatcher.mu.Lock()
+			assert.Empty(t, dispatcher.subscriptions)
+			assert.Empty(t, dispatcher.registrations)
+			assert.Empty(t, dispatcher.registeredByGroup)
+			dispatcher.mu.Unlock()
+		})
+	}
+}
+
+func TestPolicyDispatcherUnsubscribeKeepsNativeRegistrationAfterRetryFailure(t *testing.T) {
+	dispatcher := newPolicyDispatcher()
+	group := policyTestGroupHandle(1016)
+	xidCondition, ok := policyConditionMask(XidPolicy)
+	require.True(t, ok)
+
+	subID, closedChannel, registration := dispatcher.addSubscription(group, xidCondition, 1)
+	require.NotNil(t, registration)
+
+	var calls int
+	dispatcher.unsubscribe(subID, func(gotGroup GroupHandle, condition uint32) error {
+		calls++
+		assert.Equal(t, group.GetHandle(), gotGroup.GetHandle())
+		assert.Equal(t, uint32(xidCondition), condition)
+		return errors.New("unregister unavailable")
+	})
+
+	require.Equal(t, 2, calls)
+	select {
+	case _, open := <-closedChannel:
+		require.False(t, open)
+	default:
+		t.Fatal("unsubscribe returned before closing the listener channel")
+	}
+
+	dispatcher.mu.Lock()
+	assert.Empty(t, dispatcher.subscriptions)
+	assert.Equal(t, xidCondition, dispatcher.registeredByGroup[group.GetHandle()])
+	assert.Contains(t, dispatcher.registrations, registration.id)
+	dispatcher.mu.Unlock()
+
+	_, newChannel, nextRegistration := dispatcher.addSubscription(group, xidCondition, 1)
+	assert.Nil(t, nextRegistration)
+
+	violation := PolicyViolation{Condition: XidPolicy, Data: XidPolicyCondition{ErrNum: 67}}
+	dispatcher.deliver(registration.id, violation)
+	assert.Equal(t, violation, receivePolicyViolation(t, newChannel))
+}
+
 func TestPolicyDispatcherRollbackSubscription(t *testing.T) {
 	dispatcher := newPolicyDispatcher()
 	group := policyTestGroupHandle(1006)
@@ -591,4 +741,11 @@ func assertNoPolicyViolation(t *testing.T, ch <-chan PolicyViolation) {
 		}
 	case <-time.After(50 * time.Millisecond):
 	}
+}
+
+func TestPolicyTimestampPreservesNativeMicroseconds(t *testing.T) {
+	const nativeTimestamp = 1_700_000_000_456_789
+	got := createTimeStamp(nativeTimestamp)
+	want := time.Unix(1_700_000_000, 456_789_000)
+	require.True(t, got.Equal(want), "legacy policy timestamp = %s, want %s", got, want)
 }

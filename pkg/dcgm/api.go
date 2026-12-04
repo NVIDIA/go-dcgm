@@ -11,17 +11,27 @@ import (
 
 var (
 	dcgmInitCounter int
-	mux             sync.Mutex
+	// dcgmSessionGeneration identifies the native session for cleanup callbacks.
+	dcgmSessionGeneration uint64
+	mux                   sync.Mutex
 )
 
-// Init starts DCGM in the specified mode
-// Mode can be:
-// - Embedded: Start hostengine within this process
-// - Standalone: Connect to an already running nv-hostengine
-// - StartHostengine: Start and connect to nv-hostengine, terminate before exiting
-// Returns a cleanup function on success. On error, cleanup is nil. If the DCGM
-// library cannot be loaded, the error is a *LibraryLoadError. Invalid modes
-// return ErrInvalidMode, including during an active session.
+// Init starts DCGM in the specified mode.
+//
+// The mode can be one of:
+//
+//   - Embedded: Start hostengine within this process.
+//   - Standalone: Connect to an already running nv-hostengine.
+//   - StartHostengine: Start and connect to nv-hostengine, then stop it before
+//     exiting.
+//
+// Each successful call adds one reference and returns its cleanup function.
+// Its cleanup releases that reference at most once; duplicate calls and calls
+// from an ended session are ignored. Release each reference with its cleanup
+// function or Shutdown, using only one method for that reference. On error,
+// cleanup is nil. If the DCGM library cannot be loaded, the error is a
+// *LibraryLoadError. Invalid modes return ErrInvalidMode, including during an
+// active session.
 func Init(m mode, args ...string) (cleanup func(), err error) {
 	mux.Lock()
 	defer mux.Unlock()
@@ -38,34 +48,65 @@ func Init(m mode, args ...string) (cleanup func(), err error) {
 		if err != nil {
 			return nil, err
 		}
+		dcgmSessionGeneration++
 	}
 
 	dcgmInitCounter += 1
 
-	return func() {
-		if shutdownErr := Shutdown(); shutdownErr != nil {
-			fmt.Fprintf(os.Stderr, "Failed to shutdown DCGM with error: `%v`", shutdownErr)
-		}
-	}, err
+	return sessionCleanup(dcgmSessionGeneration, shutdown, "Failed to shutdown DCGM with error: `%v`"), err
 }
 
-// Shutdown stops DCGM and destroys all connections
-// Returns an error if DCGM is not initialized
+// Shutdown releases one active reference and stops DCGM when it is the last
+// reference. It returns an error if DCGM is not initialized.
 func Shutdown() (err error) {
 	mux.Lock()
 	defer mux.Unlock()
 
+	return shutdownLocked(shutdown)
+}
+
+// shutdownLocked releases one active reference while the caller holds mux.
+func shutdownLocked(shutdownSession func() error) (err error) {
 	if dcgmInitCounter <= 0 {
 		return errors.New("init() needs to be called before shutdown()")
 	}
 
 	if dcgmInitCounter == 1 {
-		err = shutdown()
+		err = shutdownSession()
 	}
 
 	dcgmInitCounter -= 1
 
 	return
+}
+
+// sessionCleanup returns a callback that releases one reference once. It
+// ignores calls after that session generation ends.
+func sessionCleanup(generation uint64, shutdownSession func() error, failureFormat string) func() {
+	var released bool
+
+	return func() {
+		if err := releaseSessionReference(generation, &released, shutdownSession); err != nil {
+			fmt.Fprintf(os.Stderr, failureFormat, err)
+		}
+	}
+}
+
+// releaseSessionReference releases one reference if this callback is new and
+// its session generation still has an active reference.
+func releaseSessionReference(generation uint64, released *bool, shutdownSession func() error) error {
+	mux.Lock()
+	defer mux.Unlock()
+
+	if *released {
+		return nil
+	}
+	*released = true
+	if generation != dcgmSessionGeneration || dcgmInitCounter <= 0 {
+		return nil
+	}
+
+	return shutdownLocked(shutdownSession)
 }
 
 // dcgmSessionSymbolAvailable requires an active session as well as a loaded symbol.
@@ -267,7 +308,7 @@ func GetNvLinkLinkStatus() ([]NvLinkStatus, error) {
 	return getNvLinkLinkStatus()
 }
 
-// GetNvLinkP2PStatus returns the status of NvLinks between GPU pairs
+// GetNvLinkP2PStatus reports peer-to-peer availability between GPUs.
 func GetNvLinkP2PStatus() (NvLinkP2PStatus, error) {
 	return getNvLinkP2PStatus()
 }
