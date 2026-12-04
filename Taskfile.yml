@@ -98,6 +98,11 @@ tasks:
       - task: test:reports
         if: '{{eq .REPORTS "true"}}'
 
+  test:unit:check-coverage:
+    desc: Check both 90% statement coverage floors in tests.cov
+    cmds:
+      - bash hack/check-unit-coverage.sh tests.cov
+
   test:events:reset:
     internal: true
     desc: Empty the Bazel event log folder at the start of a test task
@@ -137,10 +142,23 @@ tasks:
         //tests:integration_preflight_test
 
   test:integration:
-    desc: Run GPU and DCGM integration tests; RACE=true adds the race detector and REPORTS=true writes the reports
-    vars:
-      RACE: '{{.RACE | default "false"}}'
-      REPORTS: '{{.REPORTS | default "false"}}'
+    desc: Run GPU and DCGM integration tests; REPORTS=true writes the reports
+    cmds:
+      - task: test:integration:run
+        vars:
+          RACE_CONFIG: ""
+          REPORTS: '{{.REPORTS | default "false"}}'
+
+  test:race:
+    desc: Run GPU and DCGM integration tests with the race detector; REPORTS=true writes the reports
+    cmds:
+      - task: test:integration:run
+        vars:
+          RACE_CONFIG: " --config=race"
+          REPORTS: '{{.REPORTS | default "false"}}'
+
+  test:integration:run:
+    internal: true
     cmds:
       - task: test:events:reset
       - defer:
@@ -153,11 +171,11 @@ tasks:
       # binding tests fail, and return the first failure.
       - |
         set +e
-        bazel test {{.DCGM_TEST_FLAGS}}{{if eq .RACE "true"}} --config=race{{end}} \
+        bazel test {{.DCGM_TEST_FLAGS}}{{.RACE_CONFIG}} \
           --build_event_json_file="{{.BAZEL_EVENTS_DIR}}/binding-integration.json" \
           //pkg/dcgm:dcgm_integration_test
         binding_status=$?
-        bazel test {{.DCGM_TEST_FLAGS}}{{if eq .RACE "true"}} --config=race{{end}} \
+        bazel test {{.DCGM_TEST_FLAGS}}{{.RACE_CONFIG}} \
           --build_event_json_file="{{.BAZEL_EVENTS_DIR}}/suite.json" \
           //tests:tests_test {{.CLI_ARGS}}
         suite_status=$?
@@ -168,14 +186,6 @@ tasks:
         exit "${suite_status}"
       - task: test:reports
         if: '{{eq .REPORTS "true"}}'
-
-  test:race:
-    desc: Run GPU and DCGM integration tests with the race detector
-    cmds:
-      - task: test:integration
-        vars:
-          RACE: "true"
-          REPORTS: '{{.REPORTS | default "false"}}'
 
   test:policy:rediscovery:
     desc: Run opt-in policy driver detach/reattach checks on a dedicated GPU host

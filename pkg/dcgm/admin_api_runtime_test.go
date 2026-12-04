@@ -210,3 +210,66 @@ func TestAdministrationAfterFailedInit(t *testing.T) {
 	require.NotEmpty(t, name)
 	require.Equal(t, 1, dcgmInitCounter)
 }
+
+// TestCleanupCallbacksOwnSessionReferences checks that real Init and
+// InitEmbedded cleanups release only their own references across shutdown and
+// session replacement.
+func TestCleanupCallbacksOwnSessionReferences(t *testing.T) {
+	require.Zero(t, initCounterForTest(), "test requires a clean DCGM session")
+	t.Cleanup(func() {
+		for initCounterForTest() > 0 {
+			if err := Shutdown(); err != nil {
+				t.Errorf("release DCGM session during cleanup: %v", err)
+			}
+		}
+	})
+
+	cleanupA, err := InitEmbedded(EmbeddedOptions{})
+	require.NoError(t, err)
+	cleanupB, err := Init(Embedded)
+	require.NoError(t, err)
+	require.Equal(t, 2, initCounterForTest(), "both init entry points hold a reference to the active session")
+	path, err := GetLoadedLibraryPath()
+	require.NoError(t, err)
+	require.NotEmpty(t, path)
+
+	stderr := captureStderr(t, func() {
+		cleanupA()
+		cleanupA()
+	})
+	require.Empty(t, stderr)
+	require.Equal(t, 1, initCounterForTest())
+	remainingPath, err := GetLoadedLibraryPath()
+	require.NoError(t, err)
+	require.Equal(t, path, remainingPath)
+	_, err = GetHostengineVersionInfo()
+	require.NoError(t, err)
+
+	// Manual shutdown releases the remaining reference, making cleanupB stale.
+	require.NoError(t, Shutdown())
+	require.Zero(t, initCounterForTest())
+	remainingPath, err = GetLoadedLibraryPath()
+	require.Error(t, err)
+	require.Empty(t, remainingPath)
+
+	replacementCleanup, err := Init(Embedded)
+	require.NoError(t, err)
+	replacementPath, err := GetLoadedLibraryPath()
+	require.NoError(t, err)
+	require.NotEmpty(t, replacementPath)
+
+	stderr = captureStderr(t, cleanupB)
+	require.Empty(t, stderr, "stale cleanup does not report an error")
+	require.Equal(t, 1, initCounterForTest())
+	remainingPath, err = GetLoadedLibraryPath()
+	require.NoError(t, err)
+	require.Equal(t, replacementPath, remainingPath)
+	_, err = GetHostengineVersionInfo()
+	require.NoError(t, err)
+
+	replacementCleanup()
+	require.Zero(t, initCounterForTest())
+	remainingPath, err = GetLoadedLibraryPath()
+	require.Error(t, err)
+	require.Empty(t, remainingPath)
+}

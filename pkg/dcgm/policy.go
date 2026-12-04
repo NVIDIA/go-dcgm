@@ -1148,10 +1148,8 @@ func unregisterErrorClearsLocalState(err error) bool {
 		dcgmErr.Code == C.DCGM_ST_CONNECTION_NOT_VALID
 }
 
-func createTimeStamp(t C.longlong) time.Time {
-	tm := int64(t) / 1000000
-	ts := time.Unix(tm, 0)
-	return ts
+func createTimeStamp(micros C.longlong) time.Time {
+	return time.UnixMicro(int64(micros))
 }
 
 func dbeLocation(location int) string {

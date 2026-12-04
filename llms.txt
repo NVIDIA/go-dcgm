@@ -51,7 +51,10 @@ defer cleanup()
   cleanup.
 - `Init` is reference counted: later calls with a valid mode reuse the first
   connection. Invalid modes return `ErrInvalidMode` with nil cleanup, even when
-  a session is active. Each successful `Init` needs one cleanup call.
+  a session is active. Each successful call adds one reference. Its cleanup
+  releases that reference at most once; duplicate or stale calls are ignored.
+  Release each reference with the returned cleanup function or `Shutdown`,
+  using only one method for that reference.
 - When `Init` fails, cleanup is nil. If the library cannot be loaded, the
   error is a `*dcgm.LibraryLoadError`; check it with `errors.As`.
 
@@ -284,9 +287,10 @@ Host engine administration and topology:
 - `InitEmbedded(EmbeddedOptions)` starts an automatically updating embedded host
   engine with a log file, severity, and module denylist. Empty log files use
   `DCGM_LOG_FILE` or DCGM's default path; `LoggingNone` disables logging.
-  It requires no existing
-  session and returns cleanup like `Init`. Existing `Init(Embedded)` is unchanged;
-  later `Init` callers share the active session and must call their cleanup.
+  It requires no existing session. Like `Init(Embedded)`, it returns a cleanup
+  function that releases its reference at most once. Duplicate or stale calls
+  are ignored. Later `Init` calls share the active session and add one reference.
+  Release each reference once with that call's cleanup function or `Shutdown`.
 - `HostengineIsHealthy`, `HostengineEnvironmentVariable`, `ModuleGetStatuses`,
   and `ModuleIDToName` read host engine administration data. Environment reads
   accept a single variable name; DCGM restricts allowed names and reports unset

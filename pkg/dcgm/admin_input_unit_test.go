@@ -26,15 +26,20 @@ func shortTempDir(t *testing.T) string {
 	return dir
 }
 
-func TestCreateHostengineSocketDir(t *testing.T) {
+func TestNewHostengineOwner(t *testing.T) {
 	t.Setenv("TMPDIR", shortTempDir(t))
 
-	dir, socketPath, err := createHostengineSocketDir()
+	owner, err := newHostengineOwner()
 	if err != nil {
-		t.Fatalf("createHostengineSocketDir() error = %v", err)
+		t.Fatalf("newHostengineOwner() error = %v", err)
 	}
-	defer os.RemoveAll(dir)
+	t.Cleanup(func() {
+		if cleanupErr := owner.cleanup(); cleanupErr != nil {
+			t.Errorf("clean up hostengine owner: %v", cleanupErr)
+		}
+	})
 
+	dir, socketPath := owner.socketDir, owner.socketPath
 	if want := filepath.Join(dir, hostengineSocketName); socketPath != want {
 		t.Fatalf("socket path = %q, want %q", socketPath, want)
 	}
@@ -67,20 +72,19 @@ func TestCheckSocketPathLengthBoundary(t *testing.T) {
 	}
 }
 
-func TestCreateHostengineSocketDirRejectsLongPathAndRemovesDirectory(t *testing.T) {
+func TestNewHostengineOwnerRejectsLongPathAndRemovesDirectory(t *testing.T) {
 	parent := filepath.Join(shortTempDir(t), strings.Repeat("a", maxUnixSocketPathBytes))
 	if err := os.Mkdir(parent, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("TMPDIR", parent)
 
-	dir, socketPath, err := createHostengineSocketDir()
+	owner, err := newHostengineOwner()
 	if err == nil {
-		os.RemoveAll(dir)
-		t.Fatalf("createHostengineSocketDir() = %q, want an error for a path over the limit", socketPath)
-	}
-	if dir != "" || socketPath != "" {
-		t.Fatalf("returned dir %q and socket path %q with an error, want empty strings", dir, socketPath)
+		if cleanupErr := owner.cleanup(); cleanupErr != nil {
+			t.Fatal(cleanupErr)
+		}
+		t.Fatalf("newHostengineOwner() = %#v, want an error for a path over the limit", owner)
 	}
 	entries, readErr := os.ReadDir(parent)
 	if readErr != nil {

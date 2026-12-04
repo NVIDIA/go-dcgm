@@ -8,7 +8,6 @@ import "C"
 import (
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"unsafe"
 )
@@ -75,9 +74,13 @@ type EmbeddedOptions struct {
 	Denylist []ModuleID
 }
 
-// InitEmbedded starts an embedded host engine with typed options and returns
-// cleanup as Init does. It requires that no session is already initialized.
-// Subsequent Init calls share this session until every caller shuts down.
+// InitEmbedded starts an embedded host engine with typed options and returns a
+// cleanup function like Init. It requires no existing session.
+//
+// Later Init calls share this session and add references. The returned cleanup
+// releases the InitEmbedded reference at most once; duplicate calls and calls
+// after the session ends are ignored. Release each reference with its cleanup
+// function or Shutdown, using only one method for that reference.
 func InitEmbedded(options EmbeddedOptions) (func(), error) {
 	mux.Lock()
 	defer mux.Unlock()
@@ -88,18 +91,18 @@ func InitEmbedded(options EmbeddedOptions) (func(), error) {
 		return nil, err
 	}
 	stopMode = Embedded
+	dcgmSessionGeneration++
 	dcgmInitCounter = 1
-	return func() {
-		if err := Shutdown(); err != nil {
-			fmt.Fprintf(os.Stderr, "Failed to shutdown DCGM: %v\n", err)
-		}
-	}, nil
+	return sessionCleanup(dcgmSessionGeneration, shutdown, "Failed to shutdown DCGM: %v\n"), nil
 }
 
 // initEmbeddedWithCalls loads the library and releases it if embedded startup fails.
 func initEmbeddedWithCalls(api embeddedSessionCalls, options EmbeddedOptions) error {
 	if err := validateEmbeddedOptions(options); err != nil {
 		return err
+	}
+	if err := cleanupHostengineOwner(); err != nil {
+		return fmt.Errorf("error cleaning up previous nv-hostengine: %w", err)
 	}
 	if err := api.loadLibrary(); err != nil {
 		return err

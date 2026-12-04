@@ -63,13 +63,9 @@ import "C"
 import (
 	"errors"
 	"fmt"
-	"log"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"unsafe"
 )
 
@@ -91,10 +87,9 @@ const (
 type dcgmHandle struct{ handle C.dcgmHandle_t }
 
 var (
-	dcgmLibHandle        unsafe.Pointer
-	stopMode             mode
-	handle               dcgmHandle
-	hostengineAsChildPid int
+	dcgmLibHandle unsafe.Pointer
+	stopMode      mode
+	handle        dcgmHandle
 )
 
 func initDCGM(m mode, args ...string) (err error) {
@@ -104,6 +99,10 @@ func initDCGM(m mode, args ...string) (err error) {
 // initDCGMWithCalls loads the DCGM library and starts or connects to a hostengine
 // according to the selected mode.
 func initDCGMWithCalls(api sessionCalls, m mode, args ...string) error {
+	if err := cleanupHostengineOwner(); err != nil {
+		return fmt.Errorf("error cleaning up previous nv-hostengine: %w", err)
+	}
+
 	if err := api.loadLibrary(); err != nil {
 		return err
 	}
@@ -233,17 +232,19 @@ func (cgoAdapter) startEmbedded() (err error) {
 }
 
 // stopEmbedded stops the in-process hostengine and shuts down DCGM.
-func (cgoAdapter) stopEmbedded() (err error) {
-	result := C.dcgmStopEmbedded(handle.handle)
-	if err = errorString(result); err != nil {
-		return fmt.Errorf("error stopping nv-hostengine: %w", err)
-	}
+func (cgoAdapter) stopEmbedded() error {
+	return stopEmbeddedWithCalls(
+		func() error { return errorString(C.dcgmStopEmbedded(handle.handle)) },
+		func() error { return errorString(C.dcgmShutdown()) },
+	)
+}
 
-	result = C.dcgmShutdown()
-	if err = errorString(result); err != nil {
-		return fmt.Errorf("error shutting down DCGM: %w", err)
-	}
-	return
+// stopEmbeddedWithCalls stops the embedded engine, then shuts down DCGM.
+func stopEmbeddedWithCalls(stopEmbedded, shutdownDCGM func() error) error {
+	return runCleanupStages(
+		cleanupStage{name: "error stopping nv-hostengine", call: stopEmbedded},
+		cleanupStage{name: "error shutting down DCGM", call: shutdownDCGM},
+	)
 }
 
 type standaloneConnection struct {
@@ -362,104 +363,74 @@ func rollbackDCGMInit(startErr error, shutdown func() error) error {
 }
 
 // disconnectStandalone disconnects from the external hostengine and shuts down DCGM.
-func (cgoAdapter) disconnectStandalone() (err error) {
-	result := C.dcgmDisconnect(handle.handle)
-	if err = errorString(result); err != nil {
-		return fmt.Errorf("error disconnecting from nv-hostengine: %w", err)
-	}
-
-	result = C.dcgmShutdown()
-	if err = errorString(result); err != nil {
-		return fmt.Errorf("error shutting down DCGM: %w", err)
-	}
-	return
-}
-
-const (
-	// maxUnixSocketPathBytes is the size of sun_path in Linux struct sockaddr_un,
-	// including the terminating NUL.
-	maxUnixSocketPathBytes = 108
-
-	hostengineSocketName = "hostengine.sock"
-)
-
-// checkSocketPathLength returns an error if the path, plus the terminating NUL,
-// does not fit in the sun_path field of a Unix socket address.
-func checkSocketPathLength(socketPath string) error {
-	if len(socketPath) >= maxUnixSocketPathBytes {
-		return fmt.Errorf(
-			"nv-hostengine socket path %q is %d bytes, longer than the %d-byte limit; set TMPDIR to a shorter directory",
-			socketPath, len(socketPath), maxUnixSocketPathBytes-1,
-		)
-	}
-	return nil
-}
-
-// createHostengineSocketDir makes a private directory (mode 0700) and returns
-// it with the socket path inside it. It removes the directory and returns an
-// error if the socket path does not fit in a Unix socket address.
-func createHostengineSocketDir() (dir, socketPath string, err error) {
-	dir, err = os.MkdirTemp("", "dcgm-hostengine-")
-	if err != nil {
-		return "", "", fmt.Errorf("error creating socket directory: %w", err)
-	}
-
-	socketPath = filepath.Join(dir, hostengineSocketName)
-	if err = checkSocketPathLength(socketPath); err != nil {
-		_ = os.RemoveAll(dir)
-		return "", "", err
-	}
-	return dir, socketPath, nil
-}
-
-// startHostengine launches a child nv-hostengine process and connects to it.
-func (cgoAdapter) startHostengine() (err error) {
-	var (
-		procAttr      syscall.ProcAttr
-		cHandle       C.dcgmHandle_t
-		connectParams C.dcgmConnectV2Params_v2
+func (cgoAdapter) disconnectStandalone() error {
+	return disconnectStandaloneWithCalls(
+		func() error { return errorString(C.dcgmDisconnect(handle.handle)) },
+		func() error { return errorString(C.dcgmShutdown()) },
 	)
+}
 
+// disconnectStandaloneWithCalls disconnects first, then shuts down DCGM.
+func disconnectStandaloneWithCalls(disconnect, shutdownDCGM func() error) error {
+	return runCleanupStages(
+		cleanupStage{name: "error disconnecting from nv-hostengine", call: disconnect},
+		cleanupStage{name: "error shutting down DCGM", call: shutdownDCGM},
+	)
+}
+
+type cleanupStage struct {
+	name string
+	call func() error
+}
+
+// runCleanupStages runs every operation in order and joins its contextual errors.
+func runCleanupStages(stages ...cleanupStage) error {
+	var failures []error
+	for _, stage := range stages {
+		if err := stage.call(); err != nil {
+			failures = append(failures, fmt.Errorf("%s: %w", stage.name, err))
+		}
+	}
+	return errors.Join(failures...)
+}
+
+// startHostengine launches an owned child and connects to its private socket.
+func (cgoAdapter) startHostengine() error {
 	bin, err := exec.LookPath("nv-hostengine")
 	if err != nil {
 		return fmt.Errorf("error finding nv-hostengine: %w", err)
 	}
-	procAttr.Files = []uintptr{
-		uintptr(syscall.Stdin),
-		uintptr(syscall.Stdout),
-		uintptr(syscall.Stderr),
-	}
-	procAttr.Sys = &syscall.SysProcAttr{Setpgid: true}
-
-	socketDir, socketPath, err := createHostengineSocketDir()
+	owner, err := newHostengineOwner()
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(socketDir)
+	activeHostengine = owner
 
-	connectArg := "--domain-socket"
-	hostengineAsChildPid, err = syscall.ForkExec(bin, []string{bin, connectArg, socketPath}, &procAttr)
-	if err != nil {
-		return fmt.Errorf("error fork-execing nv-hostengine: %w", err)
-	}
-
-	result := C.dcgmInit()
-	if err = errorString(result); err != nil {
-		return fmt.Errorf(dcgmInitErrorFormat, err)
-	}
-
-	connectParams.version = makeVersion2(unsafe.Sizeof(connectParams))
-	isSocket := C.uint(1)
-	connectParams.addressIsUnixSocket = isSocket
-	cSockPath := C.CString(socketPath)
-	defer freeCString(cSockPath)
-	result = C.dcgmConnect_v2(cSockPath, &connectParams, &cHandle)
-	if err = errorString(result); err != nil {
-		return rollbackDCGMInit(fmt.Errorf(hostengineConnectErrorFormat, err), cgoAdapter{}.shutdownDCGM)
-	}
-
-	handle = dcgmHandle{cHandle}
-	return
+	var (
+		cHandle       C.dcgmHandle_t
+		connectParams C.dcgmConnectV2Params_v2
+	)
+	return startHostengineWithCalls(
+		func() error { return owner.start(bin) },
+		func() error {
+			if err := errorString(C.dcgmInit()); err != nil {
+				return fmt.Errorf(dcgmInitErrorFormat, err)
+			}
+			return nil
+		},
+		func() error {
+			connectParams.version = makeVersion2(unsafe.Sizeof(connectParams))
+			connectParams.addressIsUnixSocket = C.uint(1)
+			cSockPath := C.CString(owner.socketPath)
+			defer freeCString(cSockPath)
+			if err := errorString(C.dcgmConnect_v2(cSockPath, &connectParams, &cHandle)); err != nil {
+				return rollbackDCGMInit(fmt.Errorf(hostengineConnectErrorFormat, err), cgoAdapter{}.shutdownDCGM)
+			}
+			handle = dcgmHandle{cHandle}
+			return nil
+		},
+		cleanupHostengineOwner,
+	)
 }
 
 // AttachDriver attaches the driver to DCGM.
@@ -486,19 +457,10 @@ func DetachDriver() error {
 	return nil
 }
 
-// stopHostengine disconnects the session and terminates the child hostengine process.
-func (api cgoAdapter) stopHostengine() (err error) {
-	if err = api.disconnectStandalone(); err != nil {
-		return
-	}
-
-	// terminate nv-hostengine
-	cmd := exec.Command("nv-hostengine", "--term")
-	if err = cmd.Run(); err != nil {
-		return fmt.Errorf("error terminating nv-hostengine: %w", err)
-	}
-
-	log.Println("Successfully terminated nv-hostengine.")
-
-	return syscall.Kill(hostengineAsChildPid, syscall.SIGKILL)
+// stopHostengine disconnects DCGM and cleans up the child this package started.
+func (api cgoAdapter) stopHostengine() error {
+	return runCleanupStages(
+		cleanupStage{name: "error cleaning up the DCGM connection", call: api.disconnectStandalone},
+		cleanupStage{name: "error terminating owned nv-hostengine process", call: cleanupHostengineOwner},
+	)
 }

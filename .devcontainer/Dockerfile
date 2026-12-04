@@ -1,5 +1,7 @@
 # syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
 
+FROM docker.io/koalaman/shellcheck:v0.12.0@sha256:58f379f5dc85dd049c9795f66706745f7cf9c8638f5149f4a5b87c0d42de4149 AS shellcheck
+
 FROM nvcr.io/nvidia/cuda:13.5.0-base-ubuntu26.04@sha256:2b8fc7b402eb045b809c3bb6296853e7d6e99a5acaded62b28f9494b357fbb4f
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -26,7 +28,6 @@ RUN set -eux; \
         curl \
         git \
         pkg-config \
-        shellcheck \
         "datacenter-gpu-manager-4-core=${dcgm_package_version}" \
         "datacenter-gpu-manager-4-cuda13=${dcgm_package_version}" \
         "datacenter-gpu-manager-4-dev=${dcgm_package_version}"; \
@@ -51,6 +52,8 @@ RUN set -eux; \
     BAZELISK_HOME=/opt/bazelisk USE_BAZEL_VERSION="${BAZEL_VERSION}" bazelisk version; \
     chmod --recursive a+rX /opt/bazelisk; \
     rm --recursive --force /tmp/go-build-cache /tmp/go-mod-cache /var/lib/apt/lists/*
+
+COPY --from=shellcheck /bin/shellcheck /usr/local/bin/shellcheck
 
 ENV BAZELISK_HOME=/opt/bazelisk \
     GOTOOLCHAIN=local \

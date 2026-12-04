@@ -1,6 +1,9 @@
 // Package dcgm provides Go bindings for NVIDIA Data Center GPU Manager.
 //
-// Initialize a session with Init and release it with the returned cleanup.
+// Initialize a session with Init. Its cleanup releases that reference at most
+// once; duplicate calls and calls from an ended session are ignored. Release
+// each successful initialization with its returned cleanup function or
+// Shutdown, using only one method for each reference.
 // InitEmbedded accepts typed logging and module denylist options for a new
 // embedded session; it rejects an already initialized session. Init callers
 // share the active session through reference counting.

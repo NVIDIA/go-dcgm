@@ -499,7 +499,7 @@ func (cgoAdapter) getLatestValuesForFields(gpu uint, fields []Short) ([]FieldVal
 	)
 	runtime.KeepAlive(fields)
 	if err := errorString(result); err != nil {
-		return nil, fmt.Errorf("error watching fields: %w", err)
+		return nil, fmt.Errorf("error reading latest field values: %w", err)
 	}
 
 	// Convert to our return type before returning

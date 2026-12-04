@@ -47,10 +47,15 @@ type Device struct {
 	CPUAffinity   string
 }
 
-// NvLinkP2PStatus represents the state of NvLinks between the GPU pairs
+// NvLinkP2PStatus reports peer-to-peer availability between GPUs.
 type NvLinkP2PStatus struct {
 	numGpus uint
-	Gpus    [][]Link_State
+
+	// Gpus holds the native dcgmNvLinkGpuP2PStatus_t values in the
+	// historical Link_State type. Zero means peer access is available.
+	// Other values are DCGM peer-access status codes. Use the LS_* constants
+	// with NvLinkStatus.State, which reports physical link state.
+	Gpus [][]Link_State
 }
 
 // getAllDeviceCount counts all GPUs on the system
