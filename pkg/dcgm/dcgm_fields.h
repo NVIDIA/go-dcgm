@@ -4279,10 +4279,30 @@ typedef unsigned int dcgm_field_eid_t;
 #define DCGM_FI_DEV_NVLINK_RX_PER_LINK_BYTES_PER_SECOND 1716
 
 /**
+ * Number of NVLink lanes currently in the Up state on the GPU.
+ */
+#define DCGM_FI_DEV_NVLINK_ACTIVE_COUNT 1717
+
+/**
+ * Number of supported NVLink lanes in the Down or Disabled state on the GPU.
+ */
+#define DCGM_FI_DEV_NVLINK_INACTIVE_COUNT 1718
+
+/**
+ * Total number of supported NVLink lanes on the GPU (active + inactive).
+ */
+#define DCGM_FI_DEV_NVLINK_TOTAL_COUNT 1719
+
+/**
+ * Negotiated per-lane NVLink speed on the GPU in bytes per second.
+ */
+#define DCGM_FI_DEV_NVLINK_LINK_SPEED_BYTES_PER_SECOND 1720
+
+/**
  * 1 greater than maximum fields above. This is the 1 greater
  * than the maximum field id that could be allocated.
  */
-#define DCGM_FI_SYSTEM_FIELD_MAX_IDS (DCGM_FI_DEV_NVLINK_RX_PER_LINK_BYTES_PER_SECOND + 1)
+#define DCGM_FI_SYSTEM_FIELD_MAX_IDS (DCGM_FI_DEV_NVLINK_LINK_SPEED_BYTES_PER_SECOND + 1)
 
 /** @} */
 
