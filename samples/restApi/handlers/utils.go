@@ -31,24 +31,24 @@ Serial Number          : {{.Identifiers.Serial}}
 Vbios                  : {{or .Identifiers.Vbios "N/A"}}
 InforomImage Version   : {{.Identifiers.InforomImageVersion}}
 Bus ID                 : {{.PCI.BusID}}
-BAR1 (MB)              : {{or .PCI.BAR1 "N/A"}}
-FrameBuffer Memory (MB): {{or .PCI.FBTotal "N/A"}}
+BAR1 (MB)              : {{uint32Field .PCI.BAR1}}
+FrameBuffer Memory (MB): {{uint32Field .PCI.FBTotal}}
 Bandwidth (MB/s)       : {{or .PCI.Bandwidth "N/A"}}
-Power (W)              : {{or .Power "N/A"}}
+Power (W)              : {{uint32Field .Power}}
 CPUAffinity            : {{or .CPUAffinity "N/A"}}
 P2P Available          : {{if not .Topology}}None{{else}}{{range .Topology}}
     GPU{{.GPU}} - (BusID){{.BusID}} - {{.Link.PCIPaths}}{{end}}{{end}}
 ---------------------------------------------------------------------
 `
 	// DeviceStatus is the template for formatting device status output
-	deviceStatus = `Power (W)		: {{.Power}}
-Temperature (°C)        : {{.Temperature}}
-Sm Utilization (%)      : {{.Utilization.GPU}}
-Memory Utilization (%)  : {{.Utilization.Memory}}
-Encoder Utilization (%) : {{.Utilization.Encoder}}
-Decoder Utilization (%) : {{.Utilization.Decoder}}
-Memory Clock (MHz       : {{.Clocks.Memory}}
-SM Clock (MHz)          : {{.Clocks.Cores}}
+	deviceStatus = `Power (W)		: {{float64Field .Power}}
+Temperature (°C)        : {{int64Field .Temperature}}
+Sm Utilization (%)      : {{int64Field .Utilization.GPU}}
+Memory Utilization (%)  : {{int64Field .Utilization.Memory}}
+Encoder Utilization (%) : {{int64Field .Utilization.Encoder}}
+Decoder Utilization (%) : {{int64Field .Utilization.Decoder}}
+Memory Clock (MHz)      : {{int64Field .Clocks.Memory}}
+SM Clock (MHz)          : {{int64Field .Clocks.Cores}}
 `
 
 	// HealthStatus is the template for formatting health status output
@@ -67,11 +67,43 @@ CPU(%)          : {{printf "%.2f" .CPU}}
 )
 
 var (
-	deviceInfoTemplate   = template.Must(template.New("deviceInfo").Parse(deviceInfo))
-	deviceStatusTemplate = template.Must(template.New("deviceStatus").Parse(deviceStatus))
+	// fieldFuncs print N/A for DCGM blank and not-supported values.
+	fieldFuncs = template.FuncMap{
+		"uint32Field":  formatUint32Field,
+		"int64Field":   formatInt64Field,
+		"float64Field": formatFloat64Field,
+	}
+
+	deviceInfoTemplate   = template.Must(template.New("deviceInfo").Funcs(fieldFuncs).Parse(deviceInfo))
+	deviceStatusTemplate = template.Must(template.New("deviceStatus").Funcs(fieldFuncs).Parse(deviceStatus))
 	healthStatusTemplate = template.Must(template.New("healthStatus").Parse(healthStatus))
 	hostengineTemplate   = template.Must(template.New("hostengine").Parse(hostengine))
 )
+
+// formatUint32Field formats a native 32-bit device attribute such as power or
+// memory size. Zero and DCGM blank or not-supported values print as N/A.
+func formatUint32Field(value uint) string {
+	if value == 0 || uint64(value) >= uint64(dcgm.DCGM_FT_INT32_BLANK) {
+		return "N/A"
+	}
+	return strconv.FormatUint(uint64(value), 10)
+}
+
+// formatInt64Field formats a 64-bit reading. DCGM blank or not-supported values print as N/A.
+func formatInt64Field(value int64) string {
+	if dcgm.IsInt64Blank(value) {
+		return "N/A"
+	}
+	return strconv.FormatInt(value, 10)
+}
+
+// formatFloat64Field formats a floating-point reading. DCGM blank or not-supported values print as N/A.
+func formatFloat64Field(value float64) string {
+	if dcgm.IsFloat64Blank(value) {
+		return "N/A"
+	}
+	return strconv.FormatFloat(value, 'g', -1, 64)
+}
 
 func logRequestError(req *http.Request, err error) {
 	if err != nil {
