@@ -4,6 +4,7 @@ import (
 	"flag"
 	"log"
 	"os"
+	"strconv"
 	"text/template"
 
 	"github.com/NVIDIA/go-dcgm/pkg/dcgm"
@@ -20,16 +21,25 @@ Serial Number          : {{.Identifiers.Serial}}
 Vbios                  : {{or .Identifiers.Vbios "N/A"}}
 InforomImage Version   : {{.Identifiers.InforomImageVersion}}
 Bus ID                 : {{.PCI.BusID}}
-BAR1 (MB)              : {{or .PCI.BAR1 "N/A"}}
-FrameBuffer Memory (MB): {{or .PCI.FBTotal "N/A"}}
+BAR1 (MB)              : {{uint32Field .PCI.BAR1}}
+FrameBuffer Memory (MB): {{uint32Field .PCI.FBTotal}}
 Bandwidth (MB/s)       : {{or .PCI.Bandwidth "N/A"}}
-Power (W)              : {{or .Power "N/A"}}
+Power (W)              : {{uint32Field .Power}}
 CPUAffinity            : {{or .CPUAffinity "N/A"}}
 P2P Available          : {{if not .Topology}}None{{else}}{{range .Topology}}
     GPU{{.GPU}} - (BusID){{.BusID}} - {{.Link.PCIPaths}}{{end}}{{end}}
 ---------------------------------------------------------------------
 `
 )
+
+// formatUint32Field formats a native 32-bit device attribute such as power or
+// memory size. Zero and DCGM blank or not-supported values print as N/A.
+func formatUint32Field(value uint) string {
+	if value == 0 || uint64(value) >= uint64(dcgm.DCGM_FT_INT32_BLANK) {
+		return "N/A"
+	}
+	return strconv.FormatUint(uint64(value), 10)
+}
 
 var (
 	connectAddr = flag.String("connect", "localhost", "Provide nv-hostengine connection address.")
@@ -57,7 +67,7 @@ func main() {
 		log.Panicln(err)
 	}
 
-	t := template.Must(template.New("Device").Parse(deviceInfo))
+	t := template.Must(template.New("Device").Funcs(template.FuncMap{"uint32Field": formatUint32Field}).Parse(deviceInfo))
 
 	for i := uint(0); i < count; i++ {
 		deviceInfo, err := dcgm.GetDeviceInfo(i)
