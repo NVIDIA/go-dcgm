@@ -46,15 +46,6 @@ type pidWatchOps interface {
 	updateAllFields() error
 }
 
-// deviceStatusOps supplies temporary watches and value queries for device status reads.
-type deviceStatusOps interface {
-	fieldGroupCreate(string, []Short) (FieldHandle, error)
-	watchFields(uint, FieldHandle, string) (GroupHandle, error)
-	getLatestValuesForFields(uint, []Short) ([]FieldValue_v1, error)
-	fieldGroupDestroy(FieldHandle) error
-	destroyGroup(GroupHandle) error
-}
-
 // healthGroupOps supplies temporary groups and health queries for a single GPU health check.
 type healthGroupOps interface {
 	createGroup(string, bool) (GroupHandle, error)
@@ -93,9 +84,9 @@ type deviceInfoOps interface {
 	readDeviceAttributes(uint) (deviceAttributes, error)
 	getSupportedDevices() ([]uint, error)
 	getGPUStatus(uint) EntityStatus
-	getCPUAffinity(uint) (affinity string, cleanupErr, err error)
+	getCPUAffinity(uint) (Reading[string], error)
 	getDeviceTopology(uint) ([]P2PLink, error)
-	getPciBandwidth(uint) (bandwidth int64, cleanupErr, err error)
+	getPCIeLink(uint) (pcieLink, error)
 }
 
 // policyReadOps supplies group membership and policy data used to build a PolicyStatus.

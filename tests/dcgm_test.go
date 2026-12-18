@@ -3,8 +3,10 @@ package tests
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -104,7 +106,7 @@ func TestDeviceInfo(t *testing.T) {
 		check(t, err)
 
 		// DCGM GPU IDs and nvidia-smi indexes can refer to different devices.
-		busID := info.PCI.BusID
+		busID := info.PCI.BusIDReading.Value
 		if busID == "" {
 			t.Fatalf("DCGM GPU %d has no PCI bus ID", gpu)
 		}
@@ -112,23 +114,26 @@ func TestDeviceInfo(t *testing.T) {
 		fields := []struct {
 			query string
 			value string
+			state dcgm.ValueState
 		}{
-			{"driver_version", info.Identifiers.DriverVersion},
-			{"name", info.Identifiers.Model},
-			{"serial", info.Identifiers.Serial},
-			{"uuid", info.UUID},
-			{"pci.bus_id", info.PCI.BusID},
-			{"vbios_version", info.Identifiers.Vbios},
-			{"inforom.img", info.Identifiers.InforomImageVersion},
-			{"power.default_limit", strconv.FormatUint(uint64(info.Power), 10)},
+			{"driver_version", info.Identifiers.DriverVersionReading.Value, info.Identifiers.DriverVersionReading.State},
+			{"name", info.Identifiers.ModelReading.Value, info.Identifiers.ModelReading.State},
+			{"serial", info.Identifiers.SerialReading.Value, info.Identifiers.SerialReading.State},
+			{"uuid", info.UUIDReading.Value, info.UUIDReading.State},
+			{"pci.bus_id", info.PCI.BusIDReading.Value, info.PCI.BusIDReading.State},
+			{"vbios_version", info.Identifiers.VbiosReading.Value, info.Identifiers.VbiosReading.State},
+			{"inforom.img", info.Identifiers.InforomImageVersionReading.Value, info.Identifiers.InforomImageVersionReading.State},
+			{"power.default_limit", strconv.FormatUint(uint64(info.PowerReading.Value), 10), info.PowerReading.State},
 		}
 		for _, field := range fields {
-			checkDeviceInfoField(t, busID, field.query, field.value)
+			checkDeviceInfoField(t, busID, field.query, field.value, field.state)
 		}
 	}
 }
 
-func checkDeviceInfoField(t *testing.T, busID, query, value string) {
+// checkDeviceInfoField compares one DCGM value, with its state, against what
+// nvidia-smi reports for the GPU at busID.
+func checkDeviceInfoField(t *testing.T, busID, query, value string, state dcgm.ValueState) {
 	t.Helper()
 
 	out, err := exec.Command(bin, gpuArg+busID, queryArg+query, formatArg).Output() //nolint:gosec // Passes the PCI bus ID and field as values to fixed options.
@@ -137,17 +142,22 @@ func checkDeviceInfoField(t *testing.T, busID, query, value string) {
 	}
 
 	reference := strings.TrimSpace(string(out))
-	if err := compareDeviceInfoField(query, value, reference); err != nil {
+	if err := compareDeviceInfoField(query, value, state, reference); err != nil {
 		t.Errorf("GPU at %s, %s: %v", busID, query, err)
 	}
 }
 
-func compareDeviceInfoField(query, value, reference string) error {
+// compareDeviceInfoField checks a DCGM value against nvidia-smi's reference.
+// The UUID must always match. Another field is not compared when nvidia-smi
+// cannot read it, or when DCGM reports it not supported or not permitted,
+// which can differ from nvidia-smi on a vGPU. A Blank or NotFound field that
+// nvidia-smi can read is a mismatch.
+func compareDeviceInfoField(query, value string, state dcgm.ValueState, reference string) error {
 	if query == "uuid" {
 		if !gpuUUIDPattern.MatchString(reference) {
 			return fmt.Errorf("nvidia-smi returned an invalid UUID: %q", reference)
 		}
-	} else if reference == "[N/A]" || strings.Contains(value, "NOT_SUPPORTED") {
+	} else if reference == "[N/A]" || state == dcgm.ValueNotSupported || state == dcgm.ValueNotPermissioned {
 		return nil
 	}
 
@@ -163,7 +173,7 @@ func compareDeviceInfoField(query, value, reference string) error {
 	}
 
 	if value != want {
-		return fmt.Errorf("DCGM returned %q, want %q (nvidia-smi=%q)", value, want, reference)
+		return fmt.Errorf("DCGM returned %q (%s), want %q (nvidia-smi=%q)", value, state, want, reference)
 	}
 	return nil
 }
@@ -172,17 +182,23 @@ func TestDeviceInfoFieldComparison(t *testing.T) {
 	const uuid = "GPU-12345678-1234-1234-1234-123456789abc"
 	for _, tc := range []struct {
 		name, query, value, reference string
+		state                         dcgm.ValueState
 		wantError                     bool
 	}{
-		{name: "matching UUID", query: "uuid", value: uuid, reference: uuid},
-		{name: "unavailable UUID", query: "uuid", value: "[N/A]", reference: "[N/A]", wantError: true},
-		{name: "invalid UUID", query: "uuid", value: "0", reference: "0", wantError: true},
-		{name: "wrong UUID", query: "uuid", value: "GPU-87654321-4321-4321-4321-cba987654321", reference: uuid, wantError: true},
-		{name: "optional field unavailable", query: "serial", value: "unknown", reference: "[N/A]"},
-		{name: "default power rounded down", query: "power.default_limit", value: "125", reference: "125.75"},
+		{name: "matching UUID", query: "uuid", value: uuid, state: dcgm.ValueOK, reference: uuid},
+		{name: "unavailable UUID", query: "uuid", value: "[N/A]", state: dcgm.ValueOK, reference: "[N/A]", wantError: true},
+		{name: "UUID not supported", query: "uuid", state: dcgm.ValueNotSupported, reference: uuid, wantError: true},
+		{name: "invalid UUID", query: "uuid", value: "0", state: dcgm.ValueOK, reference: "0", wantError: true},
+		{name: "wrong UUID", query: "uuid", value: "GPU-87654321-4321-4321-4321-cba987654321", state: dcgm.ValueOK, reference: uuid, wantError: true},
+		{name: "nvidia-smi cannot read", query: "serial", value: "unknown", state: dcgm.ValueOK, reference: "[N/A]"},
+		{name: "DCGM reports not supported", query: "serial", state: dcgm.ValueNotSupported, reference: "1652024027919"},
+		{name: "DCGM reports not permitted", query: "serial", state: dcgm.ValueNotPermissioned, reference: "1652024027919"},
+		{name: "DCGM reports blank", query: "serial", state: dcgm.ValueBlank, reference: "1652024027919", wantError: true},
+		{name: "DCGM reports not found", query: "serial", state: dcgm.ValueNotFound, reference: "1652024027919", wantError: true},
+		{name: "default power rounded down", query: "power.default_limit", value: "125", state: dcgm.ValueOK, reference: "125.75"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := compareDeviceInfoField(tc.query, tc.value, tc.reference)
+			err := compareDeviceInfoField(tc.query, tc.value, tc.state, tc.reference)
 			if (err != nil) != tc.wantError {
 				t.Fatalf("compareDeviceInfoField() = %v, want error=%v", err, tc.wantError)
 			}
@@ -239,6 +255,74 @@ func TestDeviceStatus(t *testing.T) {
 		assertInRange(t, "Encoder Utilization (%)", float64(status.Utilization.Encoder), 0, 100)
 		assertInRange(t, "SM Clock (MHz)", float64(status.Clocks.Cores), 0, 5000)
 		assertInRange(t, "Memory Clock (MHz)", float64(status.Clocks.Memory), 0, 15000)
+	}
+}
+
+// Compare availability, since the counters can change between the two reads.
+func TestDeviceStatusLiveAvailability(t *testing.T) {
+	cleanup, err := dcgm.Init(dcgm.Embedded)
+	check(t, err)
+	defer cleanup()
+
+	gpus, err := dcgm.GetSupportedDevices()
+	check(t, err)
+	if len(gpus) == 0 {
+		t.Fatal("DCGM found no supported GPUs")
+	}
+	gpu := gpus[0]
+	live, err := dcgm.GetDeviceStatus(gpu)
+	check(t, err)
+
+	readings := map[dcgm.Short]int64{
+		dcgm.DCGM_FI_DEV_PCIE_RX_THROUGHPUT: live.PCI.Throughput.Rx,
+		dcgm.DCGM_FI_DEV_PCIE_TX_THROUGHPUT: live.PCI.Throughput.Tx,
+		dcgm.DCGM_FI_DEV_BAR1_USED:          live.PCI.BAR1Used,
+		dcgm.DCGM_FI_DEV_FB_USED:            live.PCI.FBUsed,
+		dcgm.DCGM_FI_DEV_FAN_SPEED:          live.FanSpeed,
+	}
+
+	fields := slices.Sorted(maps.Keys(readings))
+	fieldGroup, err := dcgm.FieldGroupCreate(t.Name(), fields)
+	check(t, err)
+	defer func() { check(t, dcgm.FieldGroupDestroy(fieldGroup)) }()
+	group, err := dcgm.WatchFields(gpu, fieldGroup, t.Name())
+	check(t, err)
+	defer func() { check(t, dcgm.DestroyGroup(group)) }()
+
+	watched, err := dcgm.GetLatestValuesForFields(gpu, fields)
+	check(t, err)
+	if len(watched) != len(fields) {
+		t.Fatalf("got %d watched fields, want %d", len(watched), len(fields))
+	}
+	compared := 0
+	for i := range watched {
+		sample := &watched[i]
+		value, ok := readings[sample.FieldID]
+		if !ok {
+			t.Fatalf("unexpected or duplicate watched field %d", sample.FieldID)
+		}
+		delete(readings, sample.FieldID)
+
+		if sample.Status != dcgm.DCGM_ST_OK {
+			t.Logf("field %d watch status %d", sample.FieldID, sample.Status)
+			continue
+		}
+		if sample.FieldType != dcgm.DCGM_FT_INT64 {
+			t.Fatalf("watched field %d has type %d, want integer", sample.FieldID, sample.FieldType)
+		}
+		before := dcgm.Int64State(sample.Int64())
+		after := dcgm.Int64State(value)
+		t.Logf("field %d watched=%s live=%s", sample.FieldID, before, after)
+		if before != dcgm.ValueOK {
+			continue
+		}
+		compared++
+		if after != dcgm.ValueOK {
+			t.Errorf("field %d available under watch, live state %s", sample.FieldID, after)
+		}
+	}
+	if compared == 0 {
+		t.Skip("no watched values available for comparison")
 	}
 }
 

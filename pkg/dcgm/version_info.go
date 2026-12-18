@@ -70,6 +70,19 @@ type VersionInfo struct {
 	RawBuildInfoString string
 }
 
+// Release returns the DCGM release as "major.minor.patch" from the version
+// key in RawBuildInfoString. The second result is false when the key is
+// missing, repeated, or not three plain decimal numbers, for example
+// "4.8.0-rc1". Callers should log the release but not use it to decide
+// whether a feature exists; use the typed errors and IsFeatureUnavailable for that.
+func (v VersionInfo) Release() (string, bool) {
+	version, known := runtimeVersion(v)
+	if !known {
+		return "", false
+	}
+	return fmt.Sprintf("%d.%d.%d", version[0], version[1], version[2]), true
+}
+
 func versionInfo() (VersionInfo, error) {
 	var info C.dcgmVersionInfo_t
 	info.version = makeVersion2(unsafe.Sizeof(info))

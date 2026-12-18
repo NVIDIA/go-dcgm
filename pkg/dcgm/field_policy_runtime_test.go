@@ -84,7 +84,7 @@ func testFieldPolicyUUIDImport(t *testing.T, grouped bool) {
 	config := filepath.Join(dir, "saved.yaml")
 	t.Setenv("DCGM_POLICY_ALLOWED_DIRS", dir)
 	t.Setenv("DCGM_POLICY_CONFIG_PATH", config)
-	// The checks inject field values, which DCGM 4.8 allows only when the engine starts with this set.
+	// The checks inject field values, which DCGM 4.8 allows only while this is set; it reads the setting on every call.
 	t.Setenv("DCGM_ENABLE_INJECTION_APIS", "1")
 	cleanup, err := Init(Embedded)
 	require.NoError(t, err)

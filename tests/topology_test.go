@@ -47,57 +47,54 @@ func TestTopology(t *testing.T) {
 	header.WriteString(" CPUAffinity")
 	t.Log(header.String())
 
-	for i := range gpus {
-		topo, err := dcgm.GetDeviceTopology(gpus[i])
-		if err != nil {
-			t.Errorf("Failed to get topology for GPU %d: %v", gpus[i], err)
-			continue
+	for _, gpu := range gpus {
+		if row, ok := topologyRow(t, gpus, gpu); ok {
+			t.Log(row)
 		}
-
-		gpuTopo := make(map[uint]string, len(gpus))
-		for _, gpu := range gpus {
-			gpuTopo[gpu] = ""
-		}
-
-		// Fill topology information
-		for _, topoInfo := range topo {
-			if _, ok := gpuTopo[topoInfo.GPU]; ok {
-				gpuTopo[topoInfo.GPU] = topoInfo.Link.PCIPaths()
-			}
-		}
-
-		// Self connection
-		gpuTopo[gpus[i]] = "X"
-
-		// Add topology info to row
-		var row strings.Builder
-		row.WriteString("GPU")
-		row.WriteString(strconv.FormatUint(uint64(gpus[i]), 10))
-		for _, gpu := range gpus {
-			path := gpuTopo[gpu]
-			if path == "" {
-				path = "N/A"
-			}
-			row.WriteString("  ")
-			row.WriteString(path)
-		}
-
-		// Get device info for CPU affinity
-		deviceInfo, err := dcgm.GetDeviceInfo(gpus[i])
-		if err != nil {
-			t.Errorf("Failed to get device info for GPU %d: %v", gpus[i], err)
-			row.WriteString("  N/A")
-		} else {
-			if deviceInfo.CPUAffinity != "" {
-				row.WriteString("  ")
-				row.WriteString(deviceInfo.CPUAffinity)
-			} else {
-				row.WriteString("  N/A")
-			}
-		}
-
-		t.Log(row.String())
 	}
+}
+
+// topologyRow formats one row of the topology matrix: the PCIe path from gpu
+// to each GPU in gpus, then gpu's CPU affinity. It reports a failed read as a
+// test error and returns false when the topology itself could not be read.
+func topologyRow(t *testing.T, gpus []uint, gpu uint) (string, bool) {
+	t.Helper()
+
+	topo, err := dcgm.GetDeviceTopology(gpu)
+	if err != nil {
+		t.Errorf("Failed to get topology for GPU %d: %v", gpu, err)
+		return "", false
+	}
+
+	paths := make(map[uint]string, len(topo)+1)
+	for _, topoInfo := range topo {
+		paths[topoInfo.GPU] = topoInfo.Link.PCIPaths()
+	}
+	paths[gpu] = "X"
+
+	var row strings.Builder
+	row.WriteString("GPU")
+	row.WriteString(strconv.FormatUint(uint64(gpu), 10))
+	for _, peer := range gpus {
+		path := paths[peer]
+		if path == "" {
+			path = "N/A"
+		}
+		row.WriteString("  ")
+		row.WriteString(path)
+	}
+
+	affinity := "N/A"
+	deviceInfo, err := dcgm.GetDeviceInfo(gpu)
+	if err != nil {
+		t.Errorf("Failed to get device info for GPU %d: %v", gpu, err)
+	} else if deviceInfo.CPUAffinityReading.OK() {
+		affinity = deviceInfo.CPUAffinityReading.Value
+	}
+	row.WriteString("  ")
+	row.WriteString(affinity)
+
+	return row.String(), true
 }
 
 // TestDeviceTopologySingle demonstrates getting topology for a single GPU
@@ -131,7 +128,7 @@ func TestDeviceTopologySingle(t *testing.T) {
 		for i, topoInfo := range topo {
 			t.Logf("  Connection %d:", i+1)
 			t.Logf("    Remote GPU: %d", topoInfo.GPU)
-			t.Logf("    Remote Bus ID: %s", topoInfo.BusID)
+			t.Logf("    Remote Bus ID: %s (%s)", topoInfo.BusIDReading.Value, topoInfo.BusIDReading.State)
 			t.Logf("    Link Type: %s", topoInfo.Link.PCIPaths())
 		}
 	}
@@ -141,7 +138,7 @@ func TestDeviceTopologySingle(t *testing.T) {
 	if err != nil {
 		t.Errorf("Failed to get device info for GPU %d: %v", gpu, err)
 	} else {
-		t.Logf("  CPU Affinity: %s", deviceInfo.CPUAffinity)
+		t.Logf("  CPU Affinity: %s (%s)", deviceInfo.CPUAffinityReading.Value, deviceInfo.CPUAffinityReading.State)
 	}
 }
 

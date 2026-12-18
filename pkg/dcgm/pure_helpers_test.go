@@ -64,22 +64,23 @@ func TestFieldValuePureHelpers(t *testing.T) {
 	}
 }
 
+// TestCreateFakeEntitiesBounds checks, with no library loaded, that an empty
+// list returns no IDs, a list over DCGM's limit returns a size error, and a
+// valid list reports an unavailable feature.
 func TestCreateFakeEntitiesBounds(t *testing.T) {
 	ids, err := CreateFakeEntities(nil)
 	if err != nil || len(ids) != 0 {
 		t.Fatalf("CreateFakeEntities(nil) = (%v, %v)", ids, err)
 	}
 
-	entities := make([]MigHierarchyInfo, maxFakeEntities+1)
-	for i := range entities {
-		entities[i].Entity.EntityId = uint(i)
+	ids, err = CreateFakeEntities(make([]MigHierarchyInfo, maxFakeEntities+1))
+	if err == nil || ids != nil || !strings.Contains(err.Error(), "DCGM accepts at most") {
+		t.Fatalf("CreateFakeEntities(too many) = (%v, %v), want a size error", ids, err)
 	}
-	got := boundedFakeEntities(entities)
-	if len(got) != maxFakeEntities {
-		t.Fatalf("bounded entity count = %d, want %d", len(got), maxFakeEntities)
-	}
-	if got[len(got)-1].Entity.EntityId != uint(len(got)-1) {
-		t.Fatal("bounding discarded or reordered an entity within the limit")
+
+	ids, err = CreateFakeEntities(make([]MigHierarchyInfo, 1))
+	if !IsFeatureUnavailable(err) || ids != nil {
+		t.Fatalf("CreateFakeEntities without a library = (%v, %v), want an unavailable feature", ids, err)
 	}
 }
 
@@ -92,6 +93,7 @@ func TestInjectFieldValueRejectsInvalidInputBeforeDCGMCall(t *testing.T) {
 	}{
 		{name: "wrong integer type", fieldType: DCGM_FT_INT64, value: "invalid", want: "requires int64"},
 		{name: "wrong float type", fieldType: DCGM_FT_DOUBLE, value: int64(1), want: "requires float64"},
+		{name: "wrong string type", fieldType: DCGM_FT_STRING, value: int64(1), want: "requires string"},
 		{name: "unsupported field type", fieldType: 0, value: int64(1), want: "unsupported field type"},
 	} {
 		t.Run(test.name, func(t *testing.T) {

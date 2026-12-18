@@ -5,7 +5,10 @@ go_library(
     srcs = ["main.go"],
     importpath = "github.com/NVIDIA/go-dcgm/samples/deviceInfo",
     visibility = ["//visibility:private"],
-    deps = ["//pkg/dcgm"],
+    deps = [
+        "//pkg/dcgm",
+        "//samples/internal/deviceoutput",
+    ],
 )
 
 go_binary(

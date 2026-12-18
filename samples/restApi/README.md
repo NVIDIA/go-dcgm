@@ -33,11 +33,10 @@ InforomImage Version   : G001.0000.01.03
 Bus ID                 : 00000000:01:00.0
 BAR1 (MB)              : 256
 FrameBuffer Memory (MB): 4036
-Bandwidth (MB/s)       : 15760
-Cores (MHz)            : 1392
-Memory (MHz)           : 3505
+PCIe Max Generation    : 3
+PCIe Max Width         : 16
 Power (W)              : 180
-CPUAffinity            : 0-11
+CPUAffinity            : {0,1,2,3,4,5,6,7,8,9,10,11}
 P2P Available          : None
 ---------------------------------------------------------------------
 
@@ -51,7 +50,7 @@ $ curl localhost:8070/dcgm/device/info/uuid/$UUID/json
 
 # sample output
 
-{"GPU":0,"DCGMSupported":"Yes","UUID":"GPU-34e8d7ba-0e4d-ac00-6852-695d5d404f51","Power":180,"PCI":{"BusID":"00000000:01:00.0","BAR1":256,"FBTotal":4036,"Bandwidth":15760},"Clocks":{"Cores":1392,"Memory":3505},"Identifiers":{"Brand":"GeForce","Model":"GeForce GTX 980","Serial":"0324414056639","Vbios":"84.04.1F.00.02","InforomImageVersion":"G001.0000.01.03","DriverVersion":"384.130"},"Topology":null,"CPUAffinity":"0-11"}
+{"GPU":0,"DCGMSupported":"Yes","UUID":"GPU-34e8d7ba-0e4d-ac00-6852-695d5d404f51","Power":180,"PCI":{"BusID":"00000000:01:00.0","BAR1":256,"FBTotal":4036,"Bandwidth":15760,"BusIDReading":{"Value":"00000000:01:00.0","State":"OK"},"BAR1Reading":{"Value":256,"State":"OK"},"FBTotalReading":{"Value":4036,"State":"OK"},"MaxLinkGeneration":{"Value":3,"State":"OK"},"MaxLinkWidth":{"Value":16,"State":"OK"}},"Identifiers":{"Brand":"GeForce","Model":"GeForce GTX 980","Serial":"0324414056639","Vbios":"84.04.1F.00.02","InforomImageVersion":"G001.0000.01.03","DriverVersion":"384.130","BrandReading":{"Value":"GeForce","State":"OK"},"ModelReading":{"Value":"GeForce GTX 980","State":"OK"},"SerialReading":{"Value":"0324414056639","State":"OK"},"VbiosReading":{"Value":"84.04.1F.00.02","State":"OK"},"InforomImageVersionReading":{"Value":"G001.0000.01.03","State":"OK"},"DriverVersionReading":{"Value":"384.130","State":"OK"}},"Topology":null,"CPUAffinity":"{0,1,2,3,4,5,6,7,8,9,10,11}","UUIDReading":{"Value":"GPU-34e8d7ba-0e4d-ac00-6852-695d5d404f51","State":"OK"},"PowerReading":{"Value":180,"State":"OK"},"CPUAffinityReading":{"Value":"{0,1,2,3,4,5,6,7,8,9,10,11}","State":"OK"}}
 
 # Query GPU status
 

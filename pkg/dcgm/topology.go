@@ -7,6 +7,7 @@ package dcgm
 import "C"
 
 import (
+	"errors"
 	"fmt"
 	"math/bits"
 	"strings"
@@ -96,10 +97,15 @@ func nvLinkP2PLinkType(count uint) P2PLinkType {
 type P2PLink struct {
 	// GPU is the ID of the GPU
 	GPU uint
-	// BusID is the PCIe bus ID of the GPU
+	// BusID is the PCIe bus ID of the peer GPU, or empty when DCGM reports
+	// the bus ID as unavailable.
+	//
+	// Deprecated: legacy raw value; use BusIDReading. Kept for v1 compatibility.
 	BusID string
 	// Link is the type of P2P connection
 	Link P2PLinkType
+	// BusIDReading is the PCIe bus ID of the peer GPU.
+	BusIDReading Reading[string]
 }
 
 func getP2PLink(path uint64) P2PLinkType {
@@ -146,28 +152,20 @@ func peerEntities(links []P2PLink) []GroupEntityPair {
 	return entities
 }
 
-// populatePeerBusIDs fills topology links from the required peer PCI bus ID fields.
+// populatePeerBusIDs fills topology links from the peer PCI bus ID fields.
+// A bus ID that DCGM reports as unavailable gives its state; a missing
+// field, a failed read, or an empty or malformed value is an error.
 func populatePeerBusIDs(links []P2PLink, values []FieldValue_v2) error {
-	busIDs := make(map[uint]string, len(values))
+	busIDs := make(map[uint]Reading[string], len(values))
 	for index := range values {
 		value := &values[index]
 		if value.EntityGroupId != FE_GPU || value.FieldID != DCGM_FI_DEV_PCI_BUS_ID {
 			continue
 		}
-		switch {
-		case value.Status != DCGM_ST_OK:
-			return fmt.Errorf("get bus ID for peer GPU %d, field %d: %w", value.EntityID, value.FieldID,
-				&Error{msg: fmt.Sprintf("field status %d", value.Status), Code: C.dcgmReturn_t(value.Status)})
-		case value.FieldType != DCGM_FT_STRING:
-			return fmt.Errorf("get bus ID for peer GPU %d, field %d: expected a string value", value.EntityID, value.FieldID)
-		}
-		text, terminated := fieldStringBytes(value.Value[:])
-		if !terminated {
-			return fmt.Errorf("get bus ID for peer GPU %d, field %d: unterminated string", value.EntityID, value.FieldID)
-		}
-		busID := string(text)
-		if strings.TrimSpace(busID) == "" || IsStringBlank(busID) {
-			return fmt.Errorf("get bus ID for peer GPU %d, field %d: empty or blank value", value.EntityID, value.FieldID)
+
+		busID, err := peerBusID(value)
+		if err != nil {
+			return fmt.Errorf("get bus ID for peer GPU %d, field %d: %w", value.EntityID, value.FieldID, err)
 		}
 		busIDs[value.EntityID] = busID
 	}
@@ -177,9 +175,34 @@ func populatePeerBusIDs(links []P2PLink, values []FieldValue_v2) error {
 		if !ok {
 			return fmt.Errorf("get bus ID for peer GPU %d: not returned by DCGM", links[i].GPU)
 		}
-		links[i].BusID = busID
+		links[i].BusIDReading = busID
+		links[i].BusID = busID.Value
 	}
 	return nil
+}
+
+// peerBusID reads one peer bus ID field value with its state.
+func peerBusID(value *FieldValue_v2) (Reading[string], error) {
+	state, known := fieldStatusState(value.Status)
+	if !known {
+		return Reading[string]{}, fieldStatusError(value.Status)
+	}
+	if state != ValueOK {
+		return Reading[string]{State: state}, nil
+	}
+	if value.FieldType != DCGM_FT_STRING {
+		return Reading[string]{}, errors.New("expected a string value")
+	}
+
+	text, terminated := fieldStringBytes(value.Value[:])
+	if !terminated {
+		return Reading[string]{}, errors.New("unterminated string")
+	}
+	busID := stringReading(string(text))
+	if busID.OK() && strings.TrimSpace(busID.Value) == "" {
+		return Reading[string]{}, errors.New("empty value")
+	}
+	return busID, nil
 }
 
 func getDeviceTopology(gpuID uint) (links []P2PLink, err error) {

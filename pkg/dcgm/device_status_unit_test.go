@@ -2,6 +2,7 @@ package dcgm
 
 import (
 	"encoding/binary"
+	"errors"
 	"math"
 	"slices"
 	"strings"
@@ -85,7 +86,7 @@ func TestDeviceStatusFromValues(t *testing.T) {
 
 	tests := []struct {
 		name   string
-		values []FieldValue_v1
+		values []FieldValue_v2
 		want   DeviceStatus
 	}{
 		{
@@ -114,17 +115,21 @@ func TestDeviceStatusFromValues(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got, err := deviceStatusFromValues(tt.values); err != nil || got != tt.want {
+			if got, err := deviceStatusFromValues(tt.values, testStatusGPU); err != nil || got != tt.want {
 				t.Fatalf("deviceStatusFromValues() = %+v, %v, want %+v, nil", got, err, tt.want)
 			}
 		})
 	}
 }
 
-func deviceStatusSamples() []FieldValue_v1 {
-	values := make([]FieldValue_v1, len(deviceStatusFields))
+// testStatusGPU is the GPU ID used by the device status tests.
+const testStatusGPU = 3
+
+// deviceStatusSamples returns a zero sample for every status field of testStatusGPU.
+func deviceStatusSamples() []FieldValue_v2 {
+	values := make([]FieldValue_v2, len(deviceStatusFields))
 	for i, fieldID := range deviceStatusFields {
-		values[i] = FieldValue_v1{FieldID: fieldID, FieldType: DCGM_FT_INT64}
+		values[i] = FieldValue_v2{EntityGroupId: FE_GPU, EntityID: testStatusGPU, FieldID: fieldID, FieldType: DCGM_FT_INT64}
 	}
 	values[devicePower].FieldType = DCGM_FT_DOUBLE
 	return values
@@ -133,16 +138,18 @@ func deviceStatusSamples() []FieldValue_v1 {
 func TestDeviceStatusRejectsMalformedResponse(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
-		change func([]FieldValue_v1) []FieldValue_v1
+		change func([]FieldValue_v2) []FieldValue_v2
 		want   string
 	}{
-		{"short response", func(v []FieldValue_v1) []FieldValue_v1 { return v[:1] }, "missing GPU status field"},
-		{"duplicate field", func(v []FieldValue_v1) []FieldValue_v1 { v[1] = v[0]; return v }, "duplicate GPU status field"},
-		{"unknown field", func(v []FieldValue_v1) []FieldValue_v1 { v[1].FieldID = 0; return v }, "unexpected GPU status field"},
-		{"wrong field type", func(v []FieldValue_v1) []FieldValue_v1 { v[0].FieldType = DCGM_FT_BINARY; return v }, "unexpected type"},
+		{"short response", func(v []FieldValue_v2) []FieldValue_v2 { return v[:1] }, "missing GPU status field"},
+		{"duplicate field", func(v []FieldValue_v2) []FieldValue_v2 { v[1] = v[0]; return v }, "duplicate GPU status field"},
+		{"unknown field", func(v []FieldValue_v2) []FieldValue_v2 { v[1].FieldID = 0; return v }, "unexpected GPU status field"},
+		{"wrong field type", func(v []FieldValue_v2) []FieldValue_v2 { v[0].FieldType = DCGM_FT_BINARY; return v }, "unexpected type"},
+		{"other GPU", func(v []FieldValue_v2) []FieldValue_v2 { v[1].EntityID = testStatusGPU + 1; return v }, "unexpected entity"},
+		{"other entity group", func(v []FieldValue_v2) []FieldValue_v2 { v[1].EntityGroupId = FE_SWITCH; return v }, "unexpected entity"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := deviceStatusFromValues(tt.change(deviceStatusSamples()))
+			_, err := deviceStatusFromValues(tt.change(deviceStatusSamples()), testStatusGPU)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("error = %v, want %q", err, tt.want)
 			}
@@ -172,7 +179,7 @@ func TestDeviceStatusPreservesAvailableFields(t *testing.T) {
 				binary.NativeEndian.PutUint64(values[i].Value[:], math.Float64bits(38))
 			}
 			binary.NativeEndian.PutUint64(values[deviceTemperature].Value[:], 42)
-			got, err := deviceStatusFromValues(values)
+			got, err := deviceStatusFromValues(values, testStatusGPU)
 			require.Equal(t, tt.wantFloat, got.Power)
 			require.Equal(t, tt.wantInt, got.Utilization.Encoder)
 			require.Equal(t, int64(42), got.Temperature)
@@ -181,6 +188,66 @@ func TestDeviceStatusPreservesAvailableFields(t *testing.T) {
 				require.ErrorAs(t, err, &native)
 				require.Equal(t, tt.status, int(native.Code))
 			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestReadDeviceStatus(t *testing.T) {
+	readErr := errors.New("get latest values")
+	for _, tt := range []struct {
+		name        string
+		readErr     error
+		fieldStatus int
+		fanSpeed    uint64
+		want        DeviceStatus
+		wantStatus  int
+	}{
+		{name: "successful read", want: DeviceStatus{Temperature: 42}},
+		{name: "read failure", readErr: readErr},
+		{
+			name:     "OK blank has no recoverable driver status",
+			fanSpeed: uint64(DCGM_FT_INT64_BLANK),
+			want:     DeviceStatus{Temperature: 42, FanSpeed: DCGM_FT_INT64_BLANK},
+		},
+		{
+			name:        "field failure keeps other readings",
+			fieldStatus: DCGM_ST_GPU_IS_LOST,
+			want:        DeviceStatus{Temperature: 42, Power: DCGM_FT_FP64_BLANK},
+			wantStatus:  DCGM_ST_GPU_IS_LOST,
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			calls := 0
+			read := func(entities []GroupEntityPair, fields []Short, flags uint) ([]FieldValue_v2, error) {
+				calls++
+				require.Equal(t, []GroupEntityPair{{EntityGroupId: FE_GPU, EntityId: testStatusGPU}}, entities)
+				require.Equal(t, deviceStatusFields[:], fields)
+				require.Equal(t, DCGM_FV_FLAG_LIVE_DATA, flags)
+				if tt.readErr != nil {
+					return nil, tt.readErr
+				}
+				values := deviceStatusSamples()
+				binary.NativeEndian.PutUint64(values[deviceTemperature].Value[:], 42)
+				binary.NativeEndian.PutUint64(values[deviceFanSpeed].Value[:], tt.fanSpeed)
+				values[devicePower].Status = tt.fieldStatus
+				return values, nil
+			}
+
+			status, err := readDeviceStatus(read, testStatusGPU)
+			require.Equal(t, 1, calls)
+			require.Equal(t, tt.want, status)
+			switch {
+			case tt.readErr != nil:
+				require.ErrorIs(t, err, tt.readErr)
+				require.ErrorContains(t, err, "get status for GPU 3")
+			case tt.wantStatus != DCGM_ST_OK:
+				native, ok := errors.AsType[*Error](err)
+				require.True(t, ok, "error = %v, want *Error", err)
+				require.Equal(t, tt.wantStatus, int(native.Code))
+				require.ErrorContains(t, err, "get status for GPU 3")
+			default:
 				require.NoError(t, err)
 			}
 		})
@@ -211,14 +278,14 @@ func TestPCIeBandwidth(t *testing.T) {
 	}
 }
 
-func testInt64FieldValue(value int64) FieldValue_v1 {
-	field := FieldValue_v1{FieldType: DCGM_FT_INT64}
+func testInt64FieldValue(value int64) FieldValue_v2 {
+	field := FieldValue_v2{EntityGroupId: FE_GPU, EntityID: testStatusGPU, FieldType: DCGM_FT_INT64}
 	copy(field.Value[:], int64Bytes(value))
 	return field
 }
 
-func testFloat64FieldValue(value float64) FieldValue_v1 {
-	field := FieldValue_v1{FieldType: DCGM_FT_DOUBLE}
+func testFloat64FieldValue(value float64) FieldValue_v2 {
+	field := FieldValue_v2{EntityGroupId: FE_GPU, EntityID: testStatusGPU, FieldType: DCGM_FT_DOUBLE}
 	binary.NativeEndian.PutUint64(field.Value[:], math.Float64bits(value))
 	return field
 }

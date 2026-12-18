@@ -67,6 +67,25 @@ func TestFormatTopologyRow(t *testing.T) {
 	}
 }
 
+// TestCPUAffinityText prints the CPU set, or "N/A" when DCGM could not
+// report the affinity.
+func TestCPUAffinityText(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		affinity dcgm.Reading[string]
+		want     string
+	}{
+		{name: "CPU set", affinity: dcgm.Reading[string]{Value: "{0,1}", State: dcgm.ValueOK}, want: "{0,1}"},
+		{name: "not supported", affinity: dcgm.Reading[string]{State: dcgm.ValueNotSupported}, want: "N/A"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := cpuAffinityText(tc.affinity); got != tc.want {
+				t.Fatalf("cpuAffinityText() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 type topologyTestCase struct {
 	name, errorAt, wantError, wantCalls string
 }
@@ -112,7 +131,7 @@ func checkTopologyCase(t *testing.T, tc topologyTestCase) {
 		return links[gpu], step("links")
 	}, func(gpu uint) (dcgm.Device, error) {
 		infoIDs = append(infoIDs, gpu)
-		return dcgm.Device{CPUAffinity: affinity[gpu]}, step("info")
+		return dcgm.Device{CPUAffinityReading: dcgm.Reading[string]{Value: affinity[gpu], State: dcgm.ValueOK}}, step("info")
 	})
 	if got := strings.Join(calls, " "); got != tc.wantCalls {
 		t.Fatalf("calls = %q, want %q", got, tc.wantCalls)

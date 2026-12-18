@@ -66,7 +66,7 @@ func run(out io.Writer, openSession func() (func(), error), supportedDevices fun
 			return fmt.Errorf("read device information for GPU %d: %w", gpu, err)
 		}
 
-		row := formatTopologyRow(fmt.Sprintf("GPU%d", gpu), topologyCells(gpus, gpu, links), device.CPUAffinity)
+		row := formatTopologyRow(fmt.Sprintf("GPU%d", gpu), topologyCells(gpus, gpu, links), cpuAffinityText(device.CPUAffinityReading))
 		if _, err := io.WriteString(out, row); err != nil {
 			return fmt.Errorf("write topology for GPU %d: %w", gpu, err)
 		}
@@ -94,6 +94,14 @@ func topologyCells(gpus []uint, gpu uint, links []dcgm.P2PLink) []string {
 	}
 
 	return cells
+}
+
+// cpuAffinityText returns the CPU set, or "N/A" when DCGM could not report it.
+func cpuAffinityText(affinity dcgm.Reading[string]) string {
+	if !affinity.OK() {
+		return "N/A"
+	}
+	return affinity.Value
 }
 
 // formatTopologyRow gives headers and data the same label, GPU and affinity columns.

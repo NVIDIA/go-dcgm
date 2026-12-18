@@ -12,6 +12,7 @@ import (
 	"text/template"
 
 	"github.com/NVIDIA/go-dcgm/pkg/dcgm"
+	"github.com/NVIDIA/go-dcgm/samples/internal/deviceoutput"
 	"github.com/NVIDIA/go-dcgm/samples/internal/processoutput"
 )
 
@@ -20,26 +21,6 @@ const (
 	bitsize                    = 32
 	internalServerErrorMessage = "internal server error"
 
-	// DeviceInfo is the template for formatting device information output
-	deviceInfo = `Driver Version         : {{.Identifiers.DriverVersion}}
-GPU                    : {{.GPU}}
-DCGMSupported          : {{.DCGMSupported}}
-UUID                   : {{.UUID}}
-Brand                  : {{.Identifiers.Brand}}
-Model                  : {{.Identifiers.Model}}
-Serial Number          : {{.Identifiers.Serial}}
-Vbios                  : {{or .Identifiers.Vbios "N/A"}}
-InforomImage Version   : {{.Identifiers.InforomImageVersion}}
-Bus ID                 : {{.PCI.BusID}}
-BAR1 (MB)              : {{or .PCI.BAR1 "N/A"}}
-FrameBuffer Memory (MB): {{or .PCI.FBTotal "N/A"}}
-Bandwidth (MB/s)       : {{or .PCI.Bandwidth "N/A"}}
-Power (W)              : {{or .Power "N/A"}}
-CPUAffinity            : {{or .CPUAffinity "N/A"}}
-P2P Available          : {{if not .Topology}}None{{else}}{{range .Topology}}
-    GPU{{.GPU}} - (BusID){{.BusID}} - {{.Link.PCIPaths}}{{end}}{{end}}
----------------------------------------------------------------------
-`
 	// DeviceStatus is the template for formatting device status output
 	deviceStatus = `Power (W)		: {{.Power}}
 Temperature (°C)        : {{.Temperature}}
@@ -67,7 +48,7 @@ CPU(%)          : {{printf "%.2f" .CPU}}
 )
 
 var (
-	deviceInfoTemplate   = template.Must(template.New("deviceInfo").Parse(deviceInfo))
+	deviceInfoTemplate   = deviceoutput.Template
 	deviceStatusTemplate = template.Must(template.New("deviceStatus").Parse(deviceStatus))
 	healthStatusTemplate = template.Must(template.New("healthStatus").Parse(healthStatus))
 	hostengineTemplate   = template.Must(template.New("hostengine").Parse(hostengine))

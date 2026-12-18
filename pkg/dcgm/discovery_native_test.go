@@ -19,7 +19,15 @@
 
 package dcgm
 
+/*
+void dcgmNativeFieldFixtureWatchCalls(int *fieldGroups, int *watches, int *refreshes);
+const char *dcgmNativeFieldFixtureDeviceInfoReads(void);
+void dcgmNativeFixtureSetGuestVGPU(int enabled);
+*/
+import "C"
+
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -91,30 +99,129 @@ func TestNativeDeviceInfoAttributes(t *testing.T) {
 
 	device, err := GetDeviceInfo(7)
 	require.NoError(t, err)
+	ok := func(value string) Reading[string] { return Reading[string]{Value: value, State: ValueOK} }
 	require.Equal(t, Device{
 		GPU:           7,
 		DCGMSupported: "No",
 		UUID:          "GPU-DCGM-NATIVE-0007",
 		Power:         425,
 		PCI: PCIInfo{
-			BusID:   "00000000:07:00.0",
-			BAR1:    16384,
-			FBTotal: 81920,
+			BusID:          "00000000:07:00.0",
+			BAR1:           16384,
+			FBTotal:        81920,
+			BusIDReading:   ok("00000000:07:00.0"),
+			BAR1Reading:    Reading[uint]{Value: 16384, State: ValueOK},
+			FBTotalReading: Reading[uint]{Value: 81920, State: ValueOK},
 		},
 		Identifiers: DeviceIdentifiers{
-			Brand:               "NVIDIA",
-			Model:               "Test Hopper",
-			Serial:              "SN-0007",
-			Vbios:               "96.00.A1.00.01",
-			InforomImageVersion: "1.2.3",
-			DriverVersion:       "555.42.02",
+			Brand:                      "NVIDIA",
+			Model:                      "Test Hopper",
+			Serial:                     "SN-0007",
+			Vbios:                      "96.00.A1.00.01",
+			InforomImageVersion:        "1.2.3",
+			DriverVersion:              "555.42.02",
+			BrandReading:               ok("NVIDIA"),
+			ModelReading:               ok("Test Hopper"),
+			SerialReading:              ok("SN-0007"),
+			VbiosReading:               ok("96.00.A1.00.01"),
+			InforomImageVersionReading: ok("1.2.3"),
+			DriverVersionReading:       ok("555.42.02"),
 		},
+		UUIDReading:  ok("GPU-DCGM-NATIVE-0007"),
+		PowerReading: Reading[uint]{Value: 425, State: ValueOK},
 	}, device)
+
+	identity, err := GetDeviceIdentity(7)
+	require.NoError(t, err)
+	require.Equal(t, device, identity)
 
 	handle = dcgmHandle{handle: nativeDiscoveryFailureHandle}
 	failedDevice, err := GetDeviceInfo(7)
 	require.Equal(t, Device{}, failedDevice)
 	requireNativeDiscoveryError(t, err, int(DCGM_ST_NOT_CONFIGURED), "fixture group not found")
+}
+
+// TestNativeDeviceInfoReadsSupportedGPUFieldsLive checks, through the
+// production adapter, that GetDeviceInfo reads CPU affinity and PCIe link
+// fields for a supported GPU live, and never creates a field group, adds a
+// watch, or asks DCGM to refresh every watched field.
+func TestNativeDeviceInfoReadsSupportedGPUFieldsLive(t *testing.T) {
+	setupNativeFieldFixture(t)
+
+	device, err := GetDeviceInfo(11)
+	require.NoError(t, err)
+
+	require.Equal(t, "Yes", device.DCGMSupported)
+	require.Equal(t, "GPU-DCGM-NATIVE-0011", device.UUID)
+	require.Equal(t, "{0,1,2,3,4,5,6,7,64}", device.CPUAffinity)
+	require.Equal(t, Reading[string]{Value: "{0,1,2,3,4,5,6,7,64}", State: ValueOK}, device.CPUAffinityReading)
+	require.Equal(t, Reading[int64]{Value: 4, State: ValueOK}, device.PCI.MaxLinkGeneration)
+	require.Equal(t, Reading[int64]{Value: 8, State: ValueOK}, device.PCI.MaxLinkWidth)
+	require.Equal(t, int64(15752), device.PCI.Bandwidth)
+	require.Empty(t, device.Topology)
+
+	live := DCGM_FV_FLAG_LIVE_DATA
+	require.Equal(t,
+		fmt.Sprintf("%d:11:%d,%d,%d,%d;%d:11:%d,%d;", live,
+			DCGM_FI_DEV_CPU_AFFINITY_0, DCGM_FI_DEV_CPU_AFFINITY_1, DCGM_FI_DEV_CPU_AFFINITY_2, DCGM_FI_DEV_CPU_AFFINITY_3,
+			live, DCGM_FI_DEV_PCIE_MAX_LINK_GEN, DCGM_FI_DEV_PCIE_MAX_LINK_WIDTH),
+		C.GoString(C.dcgmNativeFieldFixtureDeviceInfoReads()))
+
+	var fieldGroups, watches, refreshes C.int
+	C.dcgmNativeFieldFixtureWatchCalls(&fieldGroups, &watches, &refreshes)
+	require.Zero(t, int(fieldGroups), "dcgmFieldGroupCreate calls")
+	require.Zero(t, int(watches), "dcgmWatchFields calls")
+	require.Zero(t, int(refreshes), "dcgmUpdateAllFields calls")
+}
+
+// TestNativeDeviceIdentitySupportedGPU checks, through the production
+// adapter, that GetDeviceIdentity on a supported GPU returns its attributes
+// and makes no live reads, so CPU affinity, topology and the PCIe link stay
+// unread; and that a failed attribute read is an error.
+func TestNativeDeviceIdentitySupportedGPU(t *testing.T) {
+	setupNativeFieldFixture(t)
+
+	identity, err := GetDeviceIdentity(11)
+	require.NoError(t, err)
+
+	require.Equal(t, "Yes", identity.DCGMSupported)
+	require.Equal(t, Reading[string]{Value: "GPU-DCGM-NATIVE-0011", State: ValueOK}, identity.UUIDReading)
+	require.Equal(t, Reading[string]{}, identity.CPUAffinityReading)
+	require.Equal(t, Reading[int64]{}, identity.PCI.MaxLinkGeneration)
+	require.Equal(t, Reading[int64]{}, identity.PCI.MaxLinkWidth)
+	require.Empty(t, identity.CPUAffinity)
+	require.Zero(t, identity.PCI.Bandwidth)
+	require.Nil(t, identity.Topology)
+	require.Empty(t, C.GoString(C.dcgmNativeFieldFixtureDeviceInfoReads()))
+
+	handle = dcgmHandle{handle: nativeDiscoveryFailureHandle}
+	failed, err := GetDeviceIdentity(11)
+	require.Equal(t, Device{}, failed)
+	requireNativeDiscoveryError(t, err, int(DCGM_ST_NOT_CONFIGURED), "fixture group not found")
+}
+
+// TestNativeDeviceInfoGuestVGPU checks a guest vGPU through the production
+// C-to-Go path: DCGM reports a guest vGPU's serial, CPU affinity
+// and PCIe link as not supported inside successful reads. GetDeviceInfo
+// returns the device with no error, and each Reading says NotSupported.
+func TestNativeDeviceInfoGuestVGPU(t *testing.T) {
+	setupNativeFieldFixture(t)
+	C.dcgmNativeFixtureSetGuestVGPU(1)
+
+	device, err := GetDeviceInfo(11)
+	require.NoError(t, err)
+
+	notSupported := ValueNotSupported
+	require.Equal(t, "Yes", device.DCGMSupported)
+	require.Equal(t, Reading[string]{Value: "GPU-DCGM-NATIVE-0011", State: ValueOK}, device.UUIDReading)
+	require.Equal(t, Reading[string]{State: notSupported}, device.Identifiers.SerialReading)
+	require.Equal(t, Reading[string]{State: notSupported}, device.CPUAffinityReading)
+	require.Equal(t, Reading[int64]{State: notSupported}, device.PCI.MaxLinkGeneration)
+	require.Equal(t, Reading[int64]{State: notSupported}, device.PCI.MaxLinkWidth)
+
+	require.Equal(t, "N/A", device.CPUAffinity)
+	require.Zero(t, device.PCI.Bandwidth)
+	require.Equal(t, DCGM_FT_STR_NOT_SUPPORTED, device.Identifiers.Serial)
 }
 
 func TestNativeCPUHierarchyV1(t *testing.T) {
@@ -238,8 +345,8 @@ func TestNativeDeviceTopology(t *testing.T) {
 	links, err := GetDeviceTopology(14)
 	require.NoError(t, err)
 	require.Equal(t, []P2PLink{
-		{GPU: 7, BusID: "00000000:83:00.0", Link: TwoNVLINKLinks},
-		{GPU: 11, BusID: "00000000:c1:00.0", Link: P2PLinkHostBridge},
+		{GPU: 7, BusID: "00000000:83:00.0", Link: TwoNVLINKLinks, BusIDReading: Reading[string]{Value: "00000000:83:00.0", State: ValueOK}},
+		{GPU: 11, BusID: "00000000:c1:00.0", Link: P2PLinkHostBridge, BusIDReading: Reading[string]{Value: "00000000:c1:00.0", State: ValueOK}},
 	}, links)
 
 	empty, err := GetDeviceTopology(16)
