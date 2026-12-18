@@ -230,8 +230,8 @@ func TestGetDeviceTopologyWithOps(t *testing.T) {
 				fieldValueV2String(FE_GPU, 2, DCGM_FI_DEV_PCI_BUS_ID, "0000:02:00.0"),
 			},
 			want: []P2PLink{
-				{GPU: 2, BusID: "0000:02:00.0", Link: P2PLinkSingleSwitch},
-				{GPU: 7, BusID: "0000:07:00.0", Link: TwoNVLINKLinks},
+				{GPU: 2, BusID: "0000:02:00.0", Link: P2PLinkSingleSwitch, BusIDReading: Reading[string]{Value: "0000:02:00.0", State: ValueOK}},
+				{GPU: 7, BusID: "0000:07:00.0", Link: TwoNVLINKLinks, BusIDReading: Reading[string]{Value: "0000:07:00.0", State: ValueOK}},
 			},
 		},
 	}
@@ -276,7 +276,7 @@ func TestGetDeviceTopologyRejectsInvalidPeerFields(t *testing.T) {
 		status    int
 		want      string
 	}{
-		{name: "failed required field", fieldType: DCGM_FT_STRING, status: DCGM_ST_NO_DATA, want: "field status"},
+		{name: "failed required field", fieldType: DCGM_FT_STRING, status: DCGM_ST_GENERIC_ERROR, want: "field status"},
 		{name: "wrong field type", fieldType: DCGM_FT_INT64, want: "expected a string value"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -386,23 +386,39 @@ func fieldValueV2String(group Field_Entity_Group, entityID uint, fieldID Short, 
 	return fieldValue
 }
 
-func TestPeerBusIDRejectsUnavailableStrings(t *testing.T) {
+// TestPeerBusIDStates checks that a peer bus ID DCGM reports as unavailable,
+// by a marker string or by its field status, gives that state with no error,
+// and that an empty bus ID or an unterminated string is an error.
+func TestPeerBusIDStates(t *testing.T) {
 	for _, test := range []struct {
-		name string
-		text string
+		name   string
+		text   string
+		status int
+		want   ValueState
 	}{
-		{name: "empty"},
-		{name: "spaces", text: "   "},
-		{name: "tabs and newlines", text: "\t\n"},
-		{name: "blank sentinel", text: DCGM_FT_STR_BLANK},
-		{name: "not found sentinel", text: DCGM_FT_STR_NOT_FOUND},
-		{name: "not supported sentinel", text: DCGM_FT_STR_NOT_SUPPORTED},
-		{name: "permission sentinel", text: "<<<NOT_PERM>>>"},
-		{name: "other DCGM sentinel", text: "<<<UNAVAILABLE>>>"},
+		{name: "blank marker", text: DCGM_FT_STR_BLANK, want: ValueBlank},
+		{name: "not found marker", text: DCGM_FT_STR_NOT_FOUND, want: ValueNotFound},
+		{name: "not supported marker", text: DCGM_FT_STR_NOT_SUPPORTED, want: ValueNotSupported},
+		{name: "not permitted marker", text: DCGM_FT_STR_NOT_PERMISSIONED, want: ValueNotPermissioned},
+		{name: "other DCGM marker", text: "<<<UNAVAILABLE>>>", want: ValueBlank},
+		{name: "not supported status", status: DCGM_ST_NOT_SUPPORTED, want: ValueNotSupported},
+		{name: "no data status", status: DCGM_ST_NO_DATA, want: ValueBlank},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			value := fieldValueV2String(FE_GPU, 7, DCGM_FI_DEV_PCI_BUS_ID, test.text)
-			require.ErrorContains(t, populatePeerBusIDs([]P2PLink{{GPU: 7}}, []FieldValue_v2{value}), "empty or blank value")
+			value.Status = test.status
+			links := []P2PLink{{GPU: 7}}
+
+			require.NoError(t, populatePeerBusIDs(links, []FieldValue_v2{value}))
+			require.Equal(t, Reading[string]{State: test.want}, links[0].BusIDReading)
+			require.Empty(t, links[0].BusID)
+		})
+	}
+
+	for _, text := range []string{"", "   ", "\t\n"} {
+		t.Run(fmt.Sprintf("empty %q", text), func(t *testing.T) {
+			value := fieldValueV2String(FE_GPU, 7, DCGM_FI_DEV_PCI_BUS_ID, text)
+			require.ErrorContains(t, populatePeerBusIDs([]P2PLink{{GPU: 7}}, []FieldValue_v2{value}), "empty value")
 		})
 	}
 	t.Run("NUL outside the native string member", func(t *testing.T) {

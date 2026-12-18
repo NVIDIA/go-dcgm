@@ -51,6 +51,31 @@ func TestRuntimeVersionSelection(t *testing.T) {
 	require.Equal(t, [3]uint64{4, 8, 0}, version)
 }
 
+// TestVersionInfoRelease checks that Release reports plain releases and rejects the rest.
+func TestVersionInfoRelease(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		raw   string
+		want  string
+		known bool
+	}{
+		{name: "plain release", raw: "version:4.8.0", want: "4.8.0", known: true},
+		{name: "spaces and other keys", raw: " arch:x86_64 ; version: 4.6.1 ; build:123", want: "4.6.1", known: true},
+		{name: "missing key", raw: "build:4.8.0"},
+		{name: "empty", raw: ""},
+		{name: "repeated key", raw: "version:4.8.0;version:4.7.1"},
+		{name: "pre-release suffix", raw: "version:4.8.0-rc1"},
+		{name: "leading zero", raw: "version:4.08.0"},
+		{name: "two parts", raw: "version:4.8"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, known := VersionInfo{RawBuildInfoString: tc.raw}.Release()
+			require.Equal(t, tc.known, known)
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
 // TestDiagnosticCompatibilityRequest checks request versions and encoded options.
 func TestDiagnosticCompatibilityRequest(t *testing.T) {
 	v10, v11, responseVersion := diagnosticCompatibilityVersionsForTest()

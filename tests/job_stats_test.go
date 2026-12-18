@@ -68,7 +68,7 @@ func jobStatsSession(t *testing.T) (group dcgm.GroupHandle, device dcgm.Device) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	restoreAccounting = jobAccountingRestoration(t, device.UUID)
+	restoreAccounting = jobAccountingRestoration(t, device.UUIDReading.Value)
 	return group, device
 }
 
@@ -133,7 +133,7 @@ func runJobStatsLoad(t *testing.T, load string, device dcgm.Device) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, load) // #nosec G204,G702 -- explicitly supplied test-only executable, no shell.
-	cmd.Env = append(os.Environ(), "DCGM_JOB_GPU_ID="+strconv.FormatUint(uint64(device.GPU), 10), "DCGM_JOB_LOAD_SECONDS=3", "DCGM_JOB_GPU_UUID="+device.UUID)
+	cmd.Env = append(os.Environ(), "DCGM_JOB_GPU_ID="+strconv.FormatUint(uint64(device.GPU), 10), "DCGM_JOB_LOAD_SECONDS=3", "DCGM_JOB_GPU_UUID="+device.UUIDReading.Value)
 	cmd.WaitDelay = time.Second
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -172,7 +172,7 @@ func checkStoppedJobStats(t *testing.T, id string, gpuID uint, runningEnd int64)
 	if gpu.GPU != gpuID || gpu.StartTime <= 0 || gpu.EndTime <= gpu.StartTime || gpu.EndTime < runningEnd {
 		t.Fatalf("invalid job interval or GPU: %+v", gpu)
 	}
-	if dcgm.IsInt32Blank(int(gpu.SMUtilization.Max)) || gpu.SMUtilization.Max <= 0 {
+	if dcgm.Int32State(int64(gpu.SMUtilization.Max)) != dcgm.ValueOK || gpu.SMUtilization.Max <= 0 {
 		t.Fatalf("load produced no SM utilization: %+v", gpu.SMUtilization)
 	}
 }

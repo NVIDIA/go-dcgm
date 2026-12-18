@@ -64,11 +64,10 @@ InforomImage Version   : G001.0000.01.03
 Bus ID                 : 00000000:01:00.0
 BAR1 (MB)              : 256
 FrameBuffer Memory (MB): 4036
-Bandwidth (MB/s)       : 15760
-Cores (MHz)            : 1392
-Memory (MHz)           : 3505
+PCIe Max Generation    : 3
+PCIe Max Width         : 16
 Power (W)              : 180
-CPUAffinity            : 0-11
+CPUAffinity            : {0,1,2,3,4,5,6,7,8,9,10,11}
 P2P Available          : None
 ---------------------------------------------------------------------
 ```

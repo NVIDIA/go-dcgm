@@ -7,6 +7,7 @@ package dcgm
 import "C"
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"unsafe"
@@ -50,6 +51,13 @@ type Error struct {
 
 func (e *Error) Error() string { return e.msg }
 
+// fieldStatusError returns the error for a field read status that
+// fieldStatusState does not know, which means the read failed. It keeps the
+// status as the error's Code.
+func fieldStatusError(status int) error {
+	return &Error{msg: fmt.Sprintf("DCGM field status %d", status), Code: C.dcgmReturn_t(status)}
+}
+
 func errorString(result C.dcgmReturn_t) error {
 	if result == C.DCGM_ST_OK {
 		return nil
@@ -68,6 +76,9 @@ func freeCString(cStr *C.char) {
 
 // IsStringBlank reports whether value starts with "<<<" and contains ">>>"
 // before the first NUL byte, following DCGM_STR_IS_BLANK.
+//
+// Deprecated: legacy helper that treats every marker alike; use StringState,
+// which says which marker it is. Kept for v1 compatibility.
 func IsStringBlank(value string) bool {
 	if !strings.HasPrefix(value, "<<<") {
 		return false
@@ -77,16 +88,25 @@ func IsStringBlank(value string) bool {
 }
 
 // IsInt32Blank reports whether value is at or above DCGM's 32-bit blank threshold.
+//
+// Deprecated: legacy helper that treats every marker alike; use Int32State,
+// which says which marker it is. Kept for v1 compatibility.
 func IsInt32Blank(value int) bool {
 	return int64(value) >= DCGM_FT_INT32_BLANK
 }
 
 // IsInt64Blank reports whether value is at or above DCGM's 64-bit blank threshold.
+//
+// Deprecated: legacy helper that treats every marker alike; use Int64State,
+// which says which marker it is. Kept for v1 compatibility.
 func IsInt64Blank(value int64) bool {
 	return value >= DCGM_FT_INT64_BLANK
 }
 
 // IsFloat64Blank reports whether value is at or above DCGM's floating-point blank threshold.
+//
+// Deprecated: legacy helper that treats every marker alike; use Float64State,
+// which says which marker it is. Kept for v1 compatibility.
 func IsFloat64Blank(value float64) bool {
 	return value >= DCGM_FT_FP64_BLANK
 }

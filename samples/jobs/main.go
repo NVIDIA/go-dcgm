@@ -88,11 +88,11 @@ func printJobGPUs(gpus []dcgm.GPUJobStats) {
 	for i := range gpus {
 		gpu := &gpus[i]
 		smAverage, energy := "N/A", "N/A"
-		if !dcgm.IsInt32Blank(int(gpu.SMUtilization.Average)) {
+		if dcgm.Int32State(int64(gpu.SMUtilization.Average)) == dcgm.ValueOK {
 			smAverage = fmt.Sprintf("%d%%", gpu.SMUtilization.Average)
 		}
 
-		if !dcgm.IsInt64Blank(gpu.EnergyConsumed) {
+		if dcgm.Int64State(gpu.EnergyConsumed) == dcgm.ValueOK {
 			energy = fmt.Sprintf("%d mWs", gpu.EnergyConsumed)
 		}
 

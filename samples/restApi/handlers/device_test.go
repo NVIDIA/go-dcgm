@@ -246,11 +246,11 @@ func TestDevicesUuidsWithDeps(t *testing.T) {
 
 	t.Run("success", func(t *testing.T) {
 		deps := baseDeviceDeps()
-		deps.getDeviceInfo = func(id uint) (dcgm.Device, error) {
+		deps.getDeviceIdentity = func(id uint) (dcgm.Device, error) {
 			if id == 0 {
-				return dcgm.Device{UUID: "GPU-zero"}, nil
+				return dcgm.Device{UUIDReading: dcgm.Reading[string]{Value: "GPU-zero", State: dcgm.ValueOK}}, nil
 			}
-			return dcgm.Device{UUID: "GPU-one"}, nil
+			return dcgm.Device{UUIDReading: dcgm.Reading[string]{Value: "GPU-one", State: dcgm.ValueOK}}, nil
 		}
 
 		devicesUuidsWithDeps(deps)
@@ -259,6 +259,30 @@ func TestDevicesUuidsWithDeps(t *testing.T) {
 			t.Fatalf("uuids = %#v, want two mapped devices", uuids)
 		}
 	})
+
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"unavailable UUID", nil},
+		{"identity read failed", errors.New("identity failed")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			deps := baseDeviceDeps()
+			deps.getDeviceIdentity = func(id uint) (dcgm.Device, error) {
+				if id == 0 {
+					return dcgm.Device{}, tc.err
+				}
+				return dcgm.Device{UUIDReading: dcgm.Reading[string]{Value: "GPU-one", State: dcgm.ValueOK}}, nil
+			}
+
+			devicesUuidsWithDeps(deps)
+
+			if len(uuids) != 1 || uuids["GPU-one"] != 1 {
+				t.Fatalf("uuids = %#v, want only GPU-one", uuids)
+			}
+		})
+	}
 
 	t.Run("count error", func(t *testing.T) {
 		deps := baseDeviceDeps()
@@ -273,11 +297,11 @@ func TestDevicesUuidsWithDeps(t *testing.T) {
 		}
 	})
 
-	t.Run("device info error keeps completed entries", func(t *testing.T) {
+	t.Run("identity error keeps completed entries", func(t *testing.T) {
 		deps := baseDeviceDeps()
-		deps.getDeviceInfo = func(id uint) (dcgm.Device, error) {
+		deps.getDeviceIdentity = func(id uint) (dcgm.Device, error) {
 			if id == 0 {
-				return dcgm.Device{UUID: "GPU-zero"}, nil
+				return dcgm.Device{UUIDReading: dcgm.Reading[string]{Value: "GPU-zero", State: dcgm.ValueOK}}, nil
 			}
 			return dcgm.Device{}, errors.New("device info failed")
 		}

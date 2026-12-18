@@ -24,7 +24,7 @@ func TestFieldPolicyRediscovery(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("DCGM_POLICY_ALLOWED_DIRS", dir)
 	t.Setenv("DCGM_POLICY_CONFIG_PATH", filepath.Join(dir, "saved.yaml"))
-	// DCGM 4.8 reads this setting at startup to allow field injection.
+	// DCGM 4.8 reads this setting on every injection call.
 	t.Setenv("DCGM_ENABLE_INJECTION_APIS", "1")
 
 	cleanup, err := Init(Embedded)

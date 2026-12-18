@@ -43,36 +43,77 @@ field-constant generator.
 - Linux with an NVIDIA GPU and driver supported by DCGM. See the [DCGM support
   matrix](https://docs.nvidia.com/datacenter/dcgm/latest/user-guide/getting-started.html#supported-platforms).
 - DCGM 4 installed on the host. The bindings load `libdcgm.so.4` at runtime.
-- cgo enabled when building.
+- Go 1.27.5 or later with cgo enabled and a C compiler.
 
 Connection strings in standalone mode require DCGM 4.5.0 or later.
 
 ## Usage
 
 ```bash
-go get github.com/NVIDIA/go-dcgm
+go get github.com/NVIDIA/go-dcgm/pkg/dcgm
 ```
+
+This program lists the UUIDs of supported GPUs.
 
 ```go
-cleanup, err := dcgm.Init(dcgm.Embedded)
-if err != nil {
-    log.Fatal(err)
-}
-defer cleanup()
+package main
 
-gpus, err := dcgm.GetSupportedDevices()
-if err != nil {
-    log.Fatal(err)
-}
+import (
+    "fmt"
+    "log"
 
-for _, gpu := range gpus {
-    info, err := dcgm.GetDeviceInfo(gpu)
-    if err != nil {
+    "github.com/NVIDIA/go-dcgm/pkg/dcgm"
+)
+
+func main() {
+    if err := listGPUs(); err != nil {
         log.Fatal(err)
     }
-    fmt.Printf("GPU %d: %s (%s)\n", gpu, info.Identifiers.Model, info.UUID)
+}
+
+func listGPUs() error {
+    cleanup, err := dcgm.Init(dcgm.Embedded)
+    if err != nil {
+        return err
+    }
+    defer cleanup()
+
+    gpus, err := dcgm.GetSupportedDevices()
+    if err != nil {
+        return err
+    }
+
+    for _, gpu := range gpus {
+        info, err := dcgm.GetDeviceIdentity(gpu)
+        if err != nil {
+            return fmt.Errorf("GPU %d: %w", gpu, err)
+        }
+
+        uuid := info.UUIDReading
+        if uuid.OK() {
+            fmt.Printf("GPU %d: %s\n", gpu, uuid.Value)
+        } else {
+            fmt.Printf("GPU %d: UUID unavailable (%s)\n", gpu, uuid.State)
+        }
+    }
+    return nil
 }
 ```
+
+A successful call can return an unavailable reading. Check `OK()` before
+using `Value`. For example, a vGPU may report `ValueNotSupported` for its
+PCIe link generation.
+
+| To read | Use |
+| --- | --- |
+| UUID, model, or PCI bus ID | `GetDeviceIdentity` |
+| Identity plus CPU affinity, topology, and PCIe link limits | `GetDeviceInfo` |
+| Current power, temperature, clocks, and utilization | `GetDeviceStatus` |
+
+Use `UUIDReading` instead of `UUID`. For PCIe limits, use
+`PCI.MaxLinkGeneration` and `PCI.MaxLinkWidth` instead of `PCI.Bandwidth`.
+For status values, `Int64State` and `Float64State` tell you which blank
+marker DCGM returned.
 
 `dcgm.Init` supports three modes:
 
@@ -84,21 +125,14 @@ for _, gpu := range gpus {
 See the [samples](samples/README.md) for complete programs, including device
 information, health checks, policies, diagnostics, and a REST API.
 
+### Check the DCGM runtime
+
+After `Init`, use `GetLoadedLibraryPath` to see which library your process
+loaded. Use `GetVersionInfo` for the client and `GetHostengineVersionInfo`
+for the host engine. Call `version, ok := info.Release()` on either result.
+Check `ok` before using the version string (for example, `4.8.0`).
+
 ### Diagnostics
-
-After initialization on Linux, `GetLoadedLibraryPath` returns the path of the
-loaded client library as recorded by the dynamic loader. `GetVersionInfo` reports client build information, and
-`GetHostengineVersionInfo` reports build information for the active connection.
-The `version` key in `RawBuildInfoString` gives the release. Collect available
-metadata before GPU discovery when troubleshooting startup. The path may
-include symlinks, and a comparison of release versions alone cannot establish
-compatibility.
-
-Installed package labels and `ldd` output from a different executable do not
-identify the library your Go process loaded. On Linux, compare a temporary
-launch using `LD_DEBUG=libs` with a launch using a deployment-approved
-`LD_LIBRARY_PATH`. Keep any permanent selection in the application's service
-configuration. The binding does not change loader paths or switch libraries.
 
 `RunDiag` returns hierarchical `DiagResults`. New code should use
 `results.Tests`; each test includes its status, per-entity results, errors,

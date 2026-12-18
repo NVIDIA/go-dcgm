@@ -36,7 +36,7 @@ func checkXIDScopeReads(t *testing.T) {
 			meta, metaErr := FieldGetByID(DCGM_FI_DEV_XID_ERROR)
 			require.NoError(t, metaErr)
 			require.True(t, FieldSupportsEntityGroup(DCGM_FI_DEV_XID_ERROR, meta.EntityLevel, group))
-			require.NoError(t, injectEntityValueForTest(entity, DCGM_FI_DEV_XID_ERROR, meta.FieldType, int64(70+i)))
+			require.NoError(t, InjectEntityFieldValue(entity, DCGM_FI_DEV_XID_ERROR, uint(meta.FieldType), time.Now().UnixMicro(), int64(70+i)))
 			values, readErr := EntitiesGetLatestValues([]GroupEntityPair{entity}, []Short{DCGM_FI_DEV_XID_ERROR}, 0)
 			require.NoError(t, readErr)
 			require.Len(t, values, 1)
@@ -81,7 +81,11 @@ func checkLinkScopeReads(t *testing.T) {
 			meta, metaErr := FieldGetByID(field)
 			require.NoError(t, metaErr)
 			require.True(t, FieldSupportsEntityGroup(field, meta.EntityLevel, FE_LINK))
-			require.NoError(t, injectEntityValueForTest(entity, field, meta.FieldType, 1234))
+			value := any(int64(1234))
+			if uint(meta.FieldType) == DCGM_FT_DOUBLE {
+				value = float64(1234)
+			}
+			require.NoError(t, InjectEntityFieldValue(entity, field, uint(meta.FieldType), time.Now().UnixMicro(), value))
 			values, readErr := EntitiesGetLatestValues([]GroupEntityPair{entity}, []Short{field}, 0)
 			require.NoError(t, readErr)
 			require.Len(t, values, 1)
@@ -107,7 +111,7 @@ func TestDCGM48InjectionGate(t *testing.T) {
 		t.Skip("injection gate requires DCGM 4.8")
 	}
 	t.Run("entity injection", func(t *testing.T) {
-		injectErr := injectEntityValueForTest(GroupEntityPair{EntityGroupId: FE_GPU}, DCGM_FI_DEV_GPU_TEMP, byte(DCGM_FT_INT64), 40)
+		injectErr := InjectEntityFieldValue(GroupEntityPair{EntityGroupId: FE_GPU}, DCGM_FI_DEV_GPU_TEMP, DCGM_FT_INT64, 0, int64(40))
 		requireDCGMCode(t, injectErr, DCGM_ST_NOT_SUPPORTED)
 	})
 	_, err = CreateFakeEntities([]MigHierarchyInfo{{Entity: GroupEntityPair{EntityGroupId: FE_GPU}}})
@@ -139,8 +143,9 @@ func TestDeviceMemoryMiB(t *testing.T) {
 	}
 }
 
-func TestEntityInjectionHelperWithoutInit(t *testing.T) {
+// TestEntityInjectionWithoutInit checks that injection without a loaded library reports an unavailable feature.
+func TestEntityInjectionWithoutInit(t *testing.T) {
 	require.Nil(t, dcgmLibHandle)
-	err := injectEntityValueForTest(GroupEntityPair{EntityGroupId: FE_GPU}, DCGM_FI_DEV_GPU_TEMP, byte(DCGM_FT_INT64), 40)
+	err := InjectEntityFieldValue(GroupEntityPair{EntityGroupId: FE_GPU}, DCGM_FI_DEV_GPU_TEMP, DCGM_FT_INT64, 0, int64(40))
 	require.True(t, IsFeatureUnavailable(err))
 }

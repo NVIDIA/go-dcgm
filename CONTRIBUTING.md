@@ -83,6 +83,41 @@ When updating the DCGM runtime or headers, review the version functions and
 and the upstream DCGM behavior. The unit tests compile the fixture against
 the header and check symbol lookup and version errors.
 
+## Qualifying a standalone DCGM pair
+
+On a GPU host, stage the client library and start a separate hostengine on
+a private Unix socket. Build the test binary once from the candidate checkout
+and reuse it for each selected client and hostengine pair.
+
+```bash
+mkdir -p .cache
+CGO_ENABLED=1 go test -c -o .cache/dcgm-compatibility.test ./tests
+```
+
+Use the selected client directory, the SHA-256 of its extracted `libdcgm.so.4`
+file, and the two expected releases in `major.minor.patch` form.
+
+```bash
+LD_LIBRARY_PATH="$client_dir" \
+E2E_DCGM_COMPATIBILITY=1 \
+E2E_DCGM_EXPECT_CLIENT="$client_release" \
+E2E_DCGM_EXPECT_PEER="$peer_release" \
+E2E_DCGM_HOSTENGINE_ADDRESS="unix://$hostengine_socket" \
+E2E_DCGM_CLIENT_SHA256="$client_sha256" \
+  .cache/dcgm-compatibility.test -test.run '^TestDCGMCompatibility$' -test.v
+```
+
+Confirm that the output reports `PASS: TestDCGMCompatibility`. The test
+checks the releases reported by the loaded client and the connected
+hostengine, and verifies the SHA-256 of the file at the loaded library path.
+It reads GPU attributes and checks that a watched SM clock sample advances.
+On compatible pairs, the GPU enumeration must return one entry per device
+and include every supported GPU. On known incompatible directions, the
+selected GPU or switch enumeration must return the native version mismatch
+with no entities. The test also checks the known config read mismatches.
+The ordinary integration suite skips this test unless
+`E2E_DCGM_COMPATIBILITY` is set.
+
 ## Validate your work
 
 Wrap causes with `%w`, and return cleanup failures with `errors.Join` alongside

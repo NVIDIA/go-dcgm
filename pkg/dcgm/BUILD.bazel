@@ -31,7 +31,6 @@ exports_files(["const_fields.go"])
 # gazelle:exclude device_info_test_helpers.go
 # gazelle:exclude device_info_unit_test.go
 # gazelle:exclude discovery_native_test.go
-# gazelle:exclude device_status_cleanup_unit_test.go
 # gazelle:exclude device_status_unit_test.go
 # gazelle:exclude diagnostic_runtime_test.go
 # gazelle:exclude diagnostic_control_test.go
@@ -51,7 +50,6 @@ exports_files(["const_fields.go"])
 # gazelle:exclude field_applicability_test.go
 # gazelle:exclude field_scope_test.go
 # gazelle:exclude field_scope_runtime_test.go
-# gazelle:exclude field_scope_runtime_helpers.go
 # gazelle:exclude field_summary_unit_test.go
 # gazelle:exclude field_values_callback_test.go
 # gazelle:exclude field_values_limit_test.go
@@ -69,6 +67,8 @@ exports_files(["const_fields.go"])
 # gazelle:exclude health_test_helpers.go
 # gazelle:exclude health_native_test.go
 # gazelle:exclude health_unit_test.go
+# gazelle:exclude injection_native_fixture.go
+# gazelle:exclude injection_native_test.go
 # gazelle:exclude hostengine_integration_test.go
 # gazelle:exclude hostengine_owner_test.go
 # gazelle:exclude job_stats_test_helpers.go
@@ -93,6 +93,7 @@ exports_files(["const_fields.go"])
 # gazelle:exclude topology_test.go
 # gazelle:exclude topology_test_helpers.go
 # gazelle:exclude utils_unit_test.go
+# gazelle:exclude value_state_unit_test.go
 # gazelle:exclude watch_unit_test.go
 
 cc_library(
@@ -176,6 +177,7 @@ go_library(
         "topology.go",
         "topology_admin.go",
         "utils.go",
+        "value_state.go",
         "version_info.go",
     ],
     cgo = True,
@@ -227,7 +229,6 @@ go_test(
         "field_policy_runtime_manual_test.go",
         "field_policy_runtime_test.go",  # keep: live adapter tests require DCGM.
         "field_scope_metadata_runtime_test.go",
-        "field_scope_runtime_helpers.go",  # keep: cgo injection helper for runtime tests.
         "field_scope_runtime_test.go",  # keep: private-hostengine cases.
         "field_scope_test.go",  # keep: shared compatibility inventory and tests.
         "field_summary_test.go",
@@ -275,7 +276,6 @@ go_test(
         "diagnostic_runtime_helpers_test.go",
         "diagnostic_runtime_test.go",
         "field_policy_runtime_test.go",
-        "field_scope_runtime_helpers.go",
         "field_scope_runtime_test.go",
         "field_values_test.go",
         "hostengine_integration_test.go",
@@ -339,7 +339,6 @@ go_test(
         "cpu_test_helpers.go",
         "device_info_test_helpers.go",
         "device_info_unit_test.go",
-        "device_status_cleanup_unit_test.go",  # keep
         "device_status_unit_test.go",
         "diag_test.go",
         "diag_test_helpers.go",
@@ -382,6 +381,7 @@ go_test(
         "topology_test.go",
         "topology_test_helpers.go",
         "utils_unit_test.go",
+        "value_state_unit_test.go",
         "watch_unit_test.go",
     ],
     data = glob([
@@ -419,6 +419,8 @@ go_test(
         "fields_native_test.go",
         "gpu_group_native_test.go",
         "health_native_test.go",
+        "injection_native_fixture.go",
+        "injection_native_test.go",
         "metadata_native_test.go",
         "native_fixture_helper.go",
         "native_session_group_test.go",
@@ -435,6 +437,8 @@ go_test(
         "testdata/field_native_fixture.c",
         "testdata/field_policy_native_fixture.c",
         "testdata/field_policy_native_fixture.h",
+        "testdata/injection_native_fixture.c",
+        "testdata/injection_native_fixture.h",
         "testdata/metadata_native_fixture.c",
         "testdata/policy_native_fixture.c",
         "testdata/policy_native_fixture.h",

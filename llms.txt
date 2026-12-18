@@ -61,18 +61,33 @@ defer cleanup()
 ## Reading GPU data
 
 - List GPUs with `GetSupportedDevices`, then use `GetDeviceInfo` and
-  `GetDeviceStatus` for one GPU. Unavailable status readings carry DCGM blank
-  markers. Other field failures can return a populated status alongside an
-  error.
+  `GetDeviceStatus` for one GPU. Both read without a watch.
+  Check `Int64State` or `Float64State` for unavailable status readings.
+  DCGM can return a blank with status OK even when a driver call failed.
+  Explicit field errors can accompany a populated status.
+- `GetDeviceInfo` returns each value as a
+  `Reading[T]` with a `Value` and a `ValueState` (`ValueOK`, `ValueBlank`,
+  `ValueNotFound`, `ValueNotSupported` or `ValueNotPermissioned`); check
+  `OK()` before using `Value`. A value DCGM reports as unavailable, such as
+  the PCIe link or CPU affinity of a vGPU, is a state, not an error. An error
+  means a call failed or DCGM returned a malformed response. Use the
+  `...Reading` fields, `PCI.MaxLinkGeneration` and `PCI.MaxLinkWidth`; the
+  raw fields such as `UUID`, `CPUAffinity` and `PCI.Bandwidth` are deprecated.
+- `GetDeviceIdentity` returns the same identity fields without reading CPU
+  affinity, topology or the PCIe link. Use it when only the identity is needed.
+- `GetDeviceTopology` gives each peer's bus ID as `P2PLink.BusIDReading`.
+  A missing field, wrong type, empty string or missing null terminator is an error.
+- A `ValueState` writes its name, such as `"NotSupported"`, in JSON and text.
 - To watch fields: `CreateGroup` and `AddToGroup` (or `GroupAllGPUs`),
   `FieldGroupCreate`, `WatchFieldsWithGroup`, then read with
   `GetLatestValuesForFields`, `EntityGetLatestValues`,
   `EntitiesGetLatestValues` or `GetValuesSince`. `UpdateAllFields` forces an
   update instead of waiting for the next one.
 - Check each field value's `Status` against `DCGM_ST_OK` before using its
-  payload. A field with `DCGM_ST_OK` can still contain a DCGM blank marker.
-  Use `IsInt32Blank`, `IsInt64Blank`, `IsFloat64Blank` or `IsStringBlank`
-  on the decoded payload as appropriate for the field's type and width.
+  payload. A field with `DCGM_ST_OK` can still contain a DCGM marker. Use
+  `Int32State`, `Int64State`, `Float64State` or `StringState` on the decoded
+  payload, as appropriate for the field's type and width, to get its
+  `ValueState`. The older `Is*Blank` helpers are deprecated.
 - `WatchFieldsWithGroupEx` sets the interval and retention and refreshes after
   it adds the watch. To add many watches, use
   `WatchFieldsWithGroupExNoRefresh`: DCGM samples a new watch's fields once
@@ -147,11 +162,11 @@ parent dimension; a field name or blank sample cannot establish that relation.
   client library on Linux. It may be relative or contain symlinks. `GetVersionInfo` reports build
   information for the loaded client library. `GetHostengineVersionInfo` needs
   an active session and reports the connected hostengine's build information.
-  The `version` key in `RawBuildInfoString` gives the release. Continue normal
+  `VersionInfo.Release` returns the release as `major.minor.patch` and reports false for a missing or non-plain version, such as a pre-release suffix. The raw `version` key remains in `RawBuildInfoString`. Continue normal
   operation when optional metadata is unavailable.
-- `GetDeviceInfo` and `HealthCheckByGpuId` can return usable data along with a
-  cleanup error. An `errors.Is` or `errors.As` match identifies one cause in the
-  returned error. Inspect each joined cause before treating the error as nonfatal.
+- `HealthCheckByGpuId` can return usable data along with a cleanup error. An
+  `errors.Is` or `errors.As` match identifies one cause in the returned error.
+  Inspect each joined cause before treating the error as nonfatal.
 
 ## Diagnostics and profiling control
 
@@ -267,9 +282,81 @@ policies:
   keeping only some is ambiguous and returns `BADPARAM`. New policies cannot
   use the sentinel because it supplies no UUID. Resolved targets recover
   identity and watches when the same GPU is rediscovered.
-- For injection helpers and fake entities, set `DCGM_ENABLE_INJECTION_APIS=1`
-  in the host-engine process before startup (the application in embedded
-  mode). Setting it only in a standalone client does not enable injection.
+
+## Test APIs: fake entities and injected values
+
+`CreateFakeEntities`, `InjectEntityFieldValue`, `InjectFieldValue` (the
+GPU-only form of `InjectEntityFieldValue`) and `SetEntityNvLinkLinkState` are
+for tests only. They let a test run the real DCGM library without hardware.
+Never set the environment variables below in production code, images or
+deployments.
+
+- Set these environment variables in the host-engine process: the test
+  process in embedded mode, or `nv-hostengine` in standalone mode. Setting
+  them only in a standalone client has no effect.
+  - `DCGM_ENABLE_INJECTION_APIS=1`. DCGM reads it on every call, so it only
+    needs to be set before each call; without it these calls return
+    `DCGM_ST_NOT_SUPPORTED`.
+  - `DCGM_SUPPORT_NON_NVIDIA_CPU=1`, set before `Init`, for fake CPUs and CPU
+    cores on a host without NVIDIA CPUs. Without it DCGM's CPU module does not
+    start.
+  - `NVML_INJECTION_MODE=True` and `NVML_YAML_FILE=<path>`, set before
+    `Init`, on a host without a GPU driver. Without an NVML library, GPU and
+    MIG watches fail. The YAML below describes zero GPUs.
+    `libnvml_injection.so` comes from the `datacenter-gpu-manager-4-dev`
+    package (`-devel` on RPM):
+
+```yaml
+Global:
+  Count:
+    FunctionReturn: 0
+    ReturnValue: 0
+  DeviceOrder: []
+  DriverVersion:
+    FunctionReturn: 0
+    ReturnValue: "999.99"
+  NVMLVersion:
+    FunctionReturn: 0
+    ReturnValue: "13.999.99"
+  CudaDriverVersion:
+    FunctionReturn: 0
+    ReturnValue: 13000
+Device: {}
+```
+
+- `CreateFakeEntities` can fake GPUs, GPU instances, compute instances,
+  NVSwitches, CPUs and CPU cores; a GPU instance or compute instance needs its
+  parent. It returns IDs in request order. A list longer than DCGM accepts
+  returns an error; older go-dcgm releases silently dropped the entries past
+  the limit.
+- The host's real CPU and cores are listed beside the fake ones, and a fake
+  core can share an ID with a real core. Use the returned IDs; do not count
+  entities.
+- `InjectEntityFieldValue(entity, fieldID, fieldType, ts, value)` takes an
+  `int64` for `DCGM_FT_INT64`, a `float64` for `DCGM_FT_DOUBLE` or a `string`
+  (at most 255 bytes, with no NUL bytes) for `DCGM_FT_STRING`. Anything else,
+  or an entity group or ID above `math.MaxUint32`, returns an error before
+  calling DCGM; strings are never cut short. `ts` is Unix
+  microseconds, and 0 means now. `InjectFieldValue` ignores its `status`
+  argument, because DCGM does not store one.
+- DCGM keeps sampling CPU and CPU-core fields on its own. Within about a
+  second, a real sample replaces an injected value that has the current time.
+  To read your value back as the latest value, give it a timestamp 10 seconds
+  in the future:
+
+```go
+err := dcgm.InjectEntityFieldValue(
+    dcgm.GroupEntityPair{EntityGroupId: dcgm.FE_CPU, EntityId: cpuID},
+    dcgm.DCGM_FI_DEV_CPU_UTIL_RATIO, dcgm.DCGM_FT_DOUBLE,
+    time.Now().Add(10*time.Second).UnixMicro(), 0.75)
+```
+
+- `SetEntityNvLinkLinkState` accepts only `FE_GPU` entities with link IDs 0
+  to 35 and `FE_SWITCH` entities with link IDs 0 to 255. DCGM 4.8 does not
+  report an unknown GPU or switch ID, so confirm the state with
+  `GetNvLinkLinkStatus`.
+- A missing native function returns an error for which `IsFeatureUnavailable`
+  is true. A DCGM rejection wraps `*dcgm.Error` with the DCGM status.
 
 ## Docs
 

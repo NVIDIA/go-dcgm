@@ -192,7 +192,7 @@ func TestWatchPidFieldsForGroup(t *testing.T) {
 func TestProcessInfoWithGPUFixture(t *testing.T) {
 	load := jobStatsLoadExecutable(t)
 	group, device := jobStatsSession(t)
-	if mode := jobNvidiaSMI(t, "--id="+device.UUID, "--query-gpu=accounting.mode", "--format=csv,noheader,nounits"); mode == "N/A" || mode == "[N/A]" {
+	if mode := jobNvidiaSMI(t, "--id="+device.UUIDReading.Value, "--query-gpu=accounting.mode", "--format=csv,noheader,nounits"); mode == "N/A" || mode == "[N/A]" {
 		t.Skip("GPU does not support process accounting")
 	}
 	if err := dcgm.WatchPidFieldsForGroupEx(group, 100*time.Millisecond, time.Minute, 0); err != nil {
@@ -207,7 +207,7 @@ func TestProcessInfoWithGPUFixture(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, load) // #nosec G204,G702 -- explicitly supplied test-only executable, no shell.
-	cmd.Env = append(os.Environ(), "DCGM_JOB_GPU_ID="+strconv.FormatUint(uint64(device.GPU), 10), "DCGM_JOB_GPU_UUID="+device.UUID, "DCGM_JOB_LOAD_SECONDS=10")
+	cmd.Env = append(os.Environ(), "DCGM_JOB_GPU_ID="+strconv.FormatUint(uint64(device.GPU), 10), "DCGM_JOB_GPU_UUID="+device.UUIDReading.Value, "DCGM_JOB_LOAD_SECONDS=10")
 	cmd.WaitDelay = time.Second
 	var output bytes.Buffer
 	cmd.Stdout = &output

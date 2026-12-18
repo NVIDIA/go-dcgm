@@ -15,6 +15,7 @@ type deviceDeps struct {
 	introspect          func() (dcgm.Status, error)
 	getAllDeviceCount   func() (uint, error)
 	getSupportedDevices func() ([]uint, error)
+	getDeviceIdentity   func(uint) (dcgm.Device, error)
 	getDeviceInfo       func(uint) (dcgm.Device, error)
 	getDeviceStatus     func(uint) (dcgm.DeviceStatus, error)
 	healthCheckByGPUID  func(uint) (dcgm.DeviceHealth, error)
@@ -25,6 +26,7 @@ func realDeviceDeps() deviceDeps {
 		introspect:          dcgm.Introspect,
 		getAllDeviceCount:   dcgm.GetAllDeviceCount,
 		getSupportedDevices: dcgm.GetSupportedDevices,
+		getDeviceIdentity:   dcgm.GetDeviceIdentity,
 		getDeviceInfo:       dcgm.GetDeviceInfo,
 		getDeviceStatus:     dcgm.GetDeviceStatus,
 		healthCheckByGPUID:  dcgm.HealthCheckByGpuId,

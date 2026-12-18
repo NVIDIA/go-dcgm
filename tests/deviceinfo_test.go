@@ -29,63 +29,83 @@ func TestDeviceInfoTest(t *testing.T) {
 			continue
 		}
 
-		// Log device information
-		t.Logf("Device %d Information:", i)
-		t.Logf("  Driver Version: %s", deviceInfo.Identifiers.DriverVersion)
-		t.Logf("  GPU: %d", deviceInfo.GPU)
-		t.Logf("  DCGMSupported: %v", deviceInfo.DCGMSupported)
-		t.Logf("  UUID: %s", deviceInfo.UUID)
-		t.Logf("  Brand: %s", deviceInfo.Identifiers.Brand)
-		t.Logf("  Model: %s", deviceInfo.Identifiers.Model)
-		t.Logf("  Serial Number: %s", deviceInfo.Identifiers.Serial)
+		logDeviceInfo(t, i, deviceInfo)
+		checkDeviceInfo(t, i, deviceInfo)
+	}
+}
 
-		if deviceInfo.Identifiers.Vbios != "" {
-			t.Logf("  Vbios: %s", deviceInfo.Identifiers.Vbios)
-		}
+// logDeviceInfo logs the device information of GPU i, with the state of
+// each value the GPU does not report.
+func logDeviceInfo(t *testing.T, i uint, deviceInfo dcgm.Device) {
+	t.Helper()
 
-		t.Logf("  InforomImage Version: %s", deviceInfo.Identifiers.InforomImageVersion)
-		t.Logf("  Bus ID: %s", deviceInfo.PCI.BusID)
+	ids := deviceInfo.Identifiers
+	t.Logf("Device %d Information:", i)
+	t.Logf("  GPU: %d", deviceInfo.GPU)
+	t.Logf("  DCGMSupported: %v", deviceInfo.DCGMSupported)
+	logReading(t, "Driver Version", ids.DriverVersionReading)
+	logReading(t, "UUID", deviceInfo.UUIDReading)
+	logReading(t, "Brand", ids.BrandReading)
+	logReading(t, "Model", ids.ModelReading)
+	logReading(t, "Serial Number", ids.SerialReading)
+	logReading(t, "Vbios", ids.VbiosReading)
+	logReading(t, "InforomImage Version", ids.InforomImageVersionReading)
+	logReading(t, "Bus ID", deviceInfo.PCI.BusIDReading)
+	logReading(t, "BAR1 (MiB)", deviceInfo.PCI.BAR1Reading)
+	logReading(t, "FrameBuffer Memory (MiB)", deviceInfo.PCI.FBTotalReading)
+	logReading(t, "PCIe Max Link Generation", deviceInfo.PCI.MaxLinkGeneration)
+	logReading(t, "PCIe Max Link Width", deviceInfo.PCI.MaxLinkWidth)
+	logReading(t, "Power (W)", deviceInfo.PowerReading)
+	logReading(t, "CPUAffinity", deviceInfo.CPUAffinityReading)
 
-		if deviceInfo.PCI.BAR1 != 0 {
-			t.Logf("  BAR1 (MB): %d", deviceInfo.PCI.BAR1)
-		}
+	// Log P2P topology if available
+	if len(deviceInfo.Topology) == 0 {
+		t.Logf("  P2P Available: None")
+		return
+	}
 
-		if deviceInfo.PCI.FBTotal != 0 {
-			t.Logf("  FrameBuffer Memory (MB): %d", deviceInfo.PCI.FBTotal)
-		}
+	t.Logf("  P2P Available:")
+	for _, topo := range deviceInfo.Topology {
+		t.Logf("    GPU%d - (BusID)%s - %s", topo.GPU, topo.BusIDReading.Value, topo.Link.PCIPaths())
+	}
+}
 
-		if deviceInfo.PCI.Bandwidth != 0 {
-			t.Logf("  Bandwidth (MB/s): %d", deviceInfo.PCI.Bandwidth)
-		}
+// logReading logs one value, or its state when DCGM did not report it.
+func logReading[T any](t *testing.T, name string, reading dcgm.Reading[T]) {
+	t.Helper()
 
-		if deviceInfo.Power != 0 {
-			t.Logf("  Power (W): %d", deviceInfo.Power)
-		}
+	if reading.OK() {
+		t.Logf("  %s: %v", name, reading.Value)
+		return
+	}
+	t.Logf("  %s: %s", name, reading.State)
+}
 
-		if deviceInfo.CPUAffinity != "" {
-			t.Logf("  CPUAffinity: %s", deviceInfo.CPUAffinity)
-		}
+// checkDeviceInfo fails the test when GPU i is missing identity values, or
+// when a supported GPU has an empty, malformed, Blank or NotFound CPU
+// affinity. GetDeviceInfo reads CPU affinity only for supported GPUs; DCGM can
+// report it not supported or not permitted, as on a vGPU.
+func checkDeviceInfo(t *testing.T, i uint, deviceInfo dcgm.Device) {
+	t.Helper()
 
-		// Log P2P topology if available
-		if len(deviceInfo.Topology) > 0 {
-			t.Logf("  P2P Available:")
-			for _, topo := range deviceInfo.Topology {
-				t.Logf("    GPU%d - (BusID)%s - %p", topo.GPU, topo.BusID, topo.Link.PCIPaths)
-			}
-		} else {
-			t.Logf("  P2P Available: None")
+	affinity := deviceInfo.CPUAffinityReading
+	if deviceInfo.DCGMSupported == "Yes" {
+		switch {
+		case affinity.OK() && (affinity.Value == "" || affinity.Value == "{}"):
+			t.Errorf("GPU %d: CPU affinity %q, want a CPU set", i, affinity.Value)
+		case affinity.State == dcgm.ValueBlank || affinity.State == dcgm.ValueNotFound:
+			t.Errorf("GPU %d: CPU affinity %s, want a CPU set", i, affinity.State)
 		}
+	}
 
-		// Basic assertions to ensure we got valid data
-		if deviceInfo.UUID == "" {
-			t.Errorf("Device %d has empty UUID", i)
-		}
-		if deviceInfo.Identifiers.Brand == "" {
-			t.Errorf("Device %d has empty brand", i)
-		}
-		if deviceInfo.PCI.BusID == "" {
-			t.Errorf("Device %d has empty bus ID", i)
-		}
+	if !deviceInfo.UUIDReading.OK() || deviceInfo.UUIDReading.Value == "" {
+		t.Errorf("Device %d has no UUID: %+v", i, deviceInfo.UUIDReading)
+	}
+	if !deviceInfo.Identifiers.BrandReading.OK() || deviceInfo.Identifiers.BrandReading.Value == "" {
+		t.Errorf("Device %d has no brand: %+v", i, deviceInfo.Identifiers.BrandReading)
+	}
+	if !deviceInfo.PCI.BusIDReading.OK() || deviceInfo.PCI.BusIDReading.Value == "" {
+		t.Errorf("Device %d has no bus ID: %+v", i, deviceInfo.PCI.BusIDReading)
 	}
 }
 
@@ -118,7 +138,7 @@ func TestDeviceInfoWithConnection(t *testing.T) {
 		if err != nil {
 			t.Errorf("Failed to get device info for GPU 0: %v", err)
 		} else {
-			t.Logf("First device UUID: %s", deviceInfo.UUID)
+			t.Logf("First device UUID: %s", deviceInfo.UUIDReading.Value)
 		}
 	}
 }

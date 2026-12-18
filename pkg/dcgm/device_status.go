@@ -9,7 +9,6 @@ import "C"
 import (
 	"errors"
 	"fmt"
-	"math/rand"
 	"slices"
 )
 
@@ -176,10 +175,14 @@ var deviceStatusFields = [deviceStatusFieldCount]Short{
 
 // orderDeviceStatusValues puts samples in the order used to build DeviceStatus.
 // DCGM can return samples in a different order from the request.
-func orderDeviceStatusValues(values []FieldValue_v1) ([deviceStatusFieldCount]*FieldValue_v1, error) {
-	var ordered [deviceStatusFieldCount]*FieldValue_v1
+func orderDeviceStatusValues(values []FieldValue_v2, gpuID uint) ([deviceStatusFieldCount]*FieldValue_v2, error) {
+	var ordered [deviceStatusFieldCount]*FieldValue_v2
 	for i := range values {
 		value := &values[i]
+		if value.EntityGroupId != FE_GPU || value.EntityID != gpuID {
+			return ordered, fmt.Errorf("unexpected entity %d/%d for GPU status field %d",
+				value.EntityGroupId, value.EntityID, value.FieldID)
+		}
 		index := slices.Index(deviceStatusFields[:], value.FieldID)
 		if index < 0 {
 			return ordered, fmt.Errorf("unexpected GPU status field %d", value.FieldID)
@@ -195,8 +198,8 @@ func orderDeviceStatusValues(values []FieldValue_v1) ([deviceStatusFieldCount]*F
 
 // deviceStatusFromValues checks that every requested field is present. It
 // keeps valid readings when DCGM reports a failure for another field.
-func deviceStatusFromValues(values []FieldValue_v1) (DeviceStatus, error) {
-	ordered, err := orderDeviceStatusValues(values)
+func deviceStatusFromValues(values []FieldValue_v2, gpuID uint) (DeviceStatus, error) {
+	ordered, err := orderDeviceStatusValues(values, gpuID)
 	if err != nil {
 		return DeviceStatus{}, err
 	}
@@ -258,9 +261,9 @@ func deviceStatusFromValues(values []FieldValue_v1) (DeviceStatus, error) {
 }
 
 // deviceStatusFieldValue reads a payload only when DCGM reports success.
-func deviceStatusFieldValue(value *FieldValue_v1, fieldType uint) (integer int64, floating float64, err error) {
+func deviceStatusFieldValue(value *FieldValue_v2, fieldType uint) (integer int64, floating float64, err error) {
 	if value.Status != DCGM_ST_OK {
-		return deviceStatusBlank(value.Status)
+		return deviceStatusMarker(value.Status)
 	}
 	if fieldType == DCGM_FT_DOUBLE {
 		return 0, value.Float64(), nil
@@ -268,21 +271,16 @@ func deviceStatusFieldValue(value *FieldValue_v1, fieldType uint) (integer int64
 	return value.Int64(), 0, nil
 }
 
-// deviceStatusBlank picks a blank value for an unavailable reading. It also
-// returns the native status as an error when the failure may affect other reads.
-func deviceStatusBlank(status int) (integer int64, floating float64, err error) {
-	switch status {
-	case DCGM_ST_NO_DATA, DCGM_ST_STALE_DATA, DCGM_ST_NOT_WATCHED:
-		return DCGM_FT_INT64_BLANK, DCGM_FT_FP64_BLANK, nil
-	case DCGM_ST_UNKNOWN_FIELD:
-		return DCGM_FT_INT64_NOT_FOUND, DCGM_FT_FP64_NOT_FOUND, nil
-	case DCGM_ST_NOT_SUPPORTED, DCGM_ST_FIELD_UNSUPPORTED_BY_API:
-		return DCGM_FT_INT64_NOT_SUPPORTED, DCGM_FT_FP64_NOT_SUPPORTED, nil
-	case DCGM_ST_NO_PERMISSION, DCGM_ST_REQUIRES_ROOT:
-		return DCGM_FT_INT64_NOT_PERMISSIONED, DCGM_FT_FP64_NOT_PERMISSIONED, nil
-	default:
-		return DCGM_FT_INT64_BLANK, DCGM_FT_FP64_BLANK, &Error{Code: C.dcgmReturn_t(status), msg: fmt.Sprintf("DCGM status %d", status)}
+// deviceStatusMarker picks the marker for an unavailable reading from its
+// field status. It returns the native status as an error when the status
+// means the read failed, which may affect other reads.
+func deviceStatusMarker(status int) (integer int64, floating float64, err error) {
+	state, known := fieldStatusState(status)
+	if !known {
+		return DCGM_FT_INT64_BLANK, DCGM_FT_FP64_BLANK, fieldStatusError(status)
 	}
+
+	return int64Marker(state), float64Marker(state), nil
 }
 
 func getGPUStatus(gpuID uint) EntityStatus {
@@ -299,36 +297,23 @@ func (cgoAdapter) getGPUStatus(gpuID uint) EntityStatus {
 	return EntityStatus(status)
 }
 
-func latestValuesForDevice(gpuId uint) (DeviceStatus, error) {
-	return latestValuesForDeviceWithOps(gpuId, cgoAdapter{})
+func latestValuesForDevice(gpuID uint) (DeviceStatus, error) {
+	return readDeviceStatus(cgoAdapter{}.entitiesGetLatestValues, gpuID)
 }
 
-func latestValuesForDeviceWithOps(gpuId uint, ops deviceStatusOps) (status DeviceStatus, err error) {
-	fieldsName := fmt.Sprintf("devStatusFields%d", rand.Uint64())
-	fieldsId, err := ops.fieldGroupCreate(fieldsName, deviceStatusFields[:])
+// readDeviceStatus reads the status fields for one GPU straight from the
+// driver with DCGM_FV_FLAG_LIVE_DATA. It creates no group or watch, so it does
+// not wait for DCGM to refresh every watched field.
+func readDeviceStatus(read latestValuesReader, gpuID uint) (DeviceStatus, error) {
+	entities := []GroupEntityPair{{EntityGroupId: FE_GPU, EntityId: gpuID}}
+	values, err := read(entities, deviceStatusFields[:], DCGM_FV_FLAG_LIVE_DATA)
 	if err != nil {
-		return
+		return DeviceStatus{}, fmt.Errorf("get status for GPU %d: %w", gpuID, err)
 	}
 
-	groupName := fmt.Sprintf("devStatus%d", rand.Uint64())
-	groupId, err := ops.watchFields(gpuId, fieldsId, groupName)
+	status, err := deviceStatusFromValues(values, gpuID)
 	if err != nil {
-		err = errors.Join(err, ops.fieldGroupDestroy(fieldsId))
-		return
+		err = fmt.Errorf("get status for GPU %d: %w", gpuID, err)
 	}
-	defer func() {
-		err = errors.Join(err, ops.fieldGroupDestroy(fieldsId), ops.destroyGroup(groupId))
-	}()
-
-	values, err := ops.getLatestValuesForFields(gpuId, deviceStatusFields[:])
-	if err != nil {
-		return status, err
-	}
-
-	status, err = deviceStatusFromValues(values)
-	if err != nil {
-		err = fmt.Errorf("get status for GPU %d: %w", gpuId, err)
-	}
-
-	return
+	return status, err
 }

@@ -215,6 +215,13 @@ func validateCString(name, value string, maxSize int) error {
 		return fmt.Errorf("%s must not be empty", name)
 	}
 
+	return checkCStringFits(name, value, maxSize)
+}
+
+// checkCStringFits checks that a string, which may be empty, has no NUL byte
+// and fits a NUL-terminated native buffer of maxSize bytes. name starts the
+// error message.
+func checkCStringFits(name, value string, maxSize int) error {
 	if strings.IndexByte(value, 0) >= 0 {
 		return fmt.Errorf("%s must not contain a NUL byte", name)
 	}

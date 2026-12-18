@@ -66,7 +66,7 @@ func formatInt32(value int64) string {
 }
 
 func formatInt64(value int64) string {
-	if dcgm.IsInt64Blank(value) {
+	if dcgm.Int64State(value) != dcgm.ValueOK {
 		return "N/A"
 	}
 	return strconv.FormatInt(value, 10)
@@ -80,7 +80,7 @@ func formatUnsigned(value *uint64) string {
 }
 
 func formatFloat(value *float64) string {
-	if value == nil || dcgm.IsFloat64Blank(*value) {
+	if value == nil || dcgm.Float64State(*value) != dcgm.ValueOK {
 		return "N/A"
 	}
 	return strconv.FormatFloat(*value, 'g', -1, 64)

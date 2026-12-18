@@ -24,9 +24,13 @@
  *
  * The unit tests compile against dcgm_agent.h to check the signatures of
  * dcgmVersionInfo, dcgmHostengineVersionInfo, and errorString.
- * dcgmInjectFieldValue and dcgmCreateFakeEntities in dcgm_test_apis.h
- * control cached samples and entities. The loader tests control whether a
- * symbol exists, what it returns, and when the native call finishes.
+ * It does not define the dcgm_test_apis.h functions. InjectFieldValue and
+ * InjectEntityFieldValue call dcgmInjectEntityFieldValue, and
+ * CreateFakeEntities calls dcgmCreateFakeEntities; their native fixtures
+ * are in injection_native_fixture.c.
+ *
+ * The loader tests control whether a symbol exists, what it returns, and
+ * when the native call finishes.
  */
 
 #include "dcgm_agent.h"

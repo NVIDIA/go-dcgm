@@ -24,13 +24,16 @@ func devicesUuidsWithDeps(deps deviceDeps) {
 	}
 
 	for i := uint(0); i < count; i++ {
-		deviceInfo, err := deps.getDeviceInfo(i)
+		deviceInfo, err := deps.getDeviceIdentity(i)
 		if err != nil {
-			log.Printf("(DCGM) Error getting device information: %s", err)
-			return
+			log.Printf("(DCGM) Error getting identity for GPU %d: %s", i, err)
+			continue
 		}
 
-		uuids[deviceInfo.UUID] = i
+		// A GPU whose UUID DCGM cannot report has no entry to look up.
+		if deviceInfo.UUIDReading.OK() {
+			uuids[deviceInfo.UUIDReading.Value] = i
+		}
 	}
 }
 

@@ -23,6 +23,16 @@
 #define FAILURE_HANDLE ((dcgmHandle_t)0x12345679)
 #define UNSUPPORTED_HANDLE ((dcgmHandle_t)0x1234567a)
 
+/* dcgmNativeFixtureGuestVGPU, when set, makes GPU 11 answer like a guest vGPU:
+   DCGM reports its serial, CPU affinity and PCIe link as not supported. */
+int dcgmNativeFixtureGuestVGPU;
+
+/* dcgmNativeFixtureSetGuestVGPU turns the guest vGPU answers for GPU 11 on or off. */
+void dcgmNativeFixtureSetGuestVGPU(int enabled)
+{
+    dcgmNativeFixtureGuestVGPU = enabled;
+}
+
 static int validHandle(dcgmHandle_t dcgmHandle)
 {
     return dcgmHandle == FIXTURE_HANDLE || dcgmHandle == FAILURE_HANDLE;
@@ -63,7 +73,7 @@ dcgmReturn_t dcgmGetAllSupportedDevices(dcgmHandle_t dcgmHandle,
 dcgmReturn_t dcgmGetDeviceAttributes(dcgmHandle_t dcgmHandle, unsigned int gpuId,
                                      dcgmDeviceAttributes_t *attributes)
 {
-    if (!validHandle(dcgmHandle) || gpuId != 7 || attributes == NULL ||
+    if (!validHandle(dcgmHandle) || (gpuId != 7 && gpuId != 11) || attributes == NULL ||
         attributes->version != dcgmDeviceAttributes_version3) {
         return DCGM_ST_BADPARAM;
     }
@@ -88,19 +98,28 @@ dcgmReturn_t dcgmGetDeviceAttributes(dcgmHandle_t dcgmHandle, unsigned int gpuId
     device->memoryUsage.version = dcgmDeviceMemoryUsage_version1;
     device->memoryUsage.bar1Total = 16384;
     device->memoryUsage.fbTotal = 81920;
+    if (gpuId == 11) {
+        /* GPU 11 is supported and usable, so GetDeviceInfo also reads its affinity and PCIe link. */
+        strcpy(device->identifiers.pciBusId, "00000000:0b:00.0");
+        strcpy(device->identifiers.serial, "SN-0011");
+        strcpy(device->identifiers.uuid, "GPU-DCGM-NATIVE-0011");
+        if (dcgmNativeFixtureGuestVGPU) {
+            strcpy(device->identifiers.serial, DCGM_STR_NOT_SUPPORTED);
+        }
+    }
     return DCGM_ST_OK;
 }
 
 dcgmReturn_t dcgmGetGpuStatus(dcgmHandle_t dcgmHandle, unsigned int gpuId, DcgmEntityStatus_t *status)
 {
-    if (!validHandle(dcgmHandle) || gpuId != 7 || status == NULL) {
+    if (!validHandle(dcgmHandle) || (gpuId != 7 && gpuId != 11) || status == NULL) {
         return DCGM_ST_BADPARAM;
     }
     if (dcgmHandle == FAILURE_HANDLE) {
         return DCGM_ST_NOT_CONFIGURED;
     }
 
-    *status = DcgmEntityStatusDisabled;
+    *status = gpuId == 11 ? DcgmEntityStatusOk : DcgmEntityStatusDisabled;
     return DCGM_ST_OK;
 }
 
@@ -240,7 +259,7 @@ dcgmReturn_t dcgmGetDeviceTopology(dcgmHandle_t dcgmHandle, unsigned int gpuId,
                                    dcgmDeviceTopology_v2 *topology)
 {
     if ((dcgmHandle != FIXTURE_HANDLE && dcgmHandle != FAILURE_HANDLE && dcgmHandle != UNSUPPORTED_HANDLE) ||
-        (gpuId != 12 && gpuId != 14 && gpuId != 16) || topology == NULL || topology->version != dcgmDeviceTopology_version2) {
+        (gpuId != 11 && gpuId != 12 && gpuId != 14 && gpuId != 16) || topology == NULL || topology->version != dcgmDeviceTopology_version2) {
         return DCGM_ST_BADPARAM;
     }
     if (dcgmHandle == UNSUPPORTED_HANDLE) {

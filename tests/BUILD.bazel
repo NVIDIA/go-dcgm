@@ -13,6 +13,7 @@ go_library(
 go_test(
     name = "tests_test",
     srcs = [
+        "compatibility_test.go",
         "configuration_test.go",
         "dcgm_test.go",
         "deviceinfo_test.go",
@@ -34,6 +35,7 @@ go_test(
     deps = [
         "//pkg/dcgm",
         "@com_github_gorilla_mux//:mux",
+        "@com_github_stretchr_testify//require",
     ],
 )
 

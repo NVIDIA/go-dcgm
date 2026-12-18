@@ -137,9 +137,23 @@ func GetSupportedDevices() ([]uint, error) {
 }
 
 // GetDeviceInfo returns detailed information about the specified GPU.
-// A successful read can return a populated Device alongside a temporary-group cleanup error.
+// For a GPU DCGM supports, it also reads CPU affinity, topology, and the PCIe
+// link; for any other GPU those stay Blank and Topology is nil. Each value is
+// a Reading: a value DCGM reports as unavailable is a state, not an error. An
+// error means a call failed or DCGM returned a malformed response. It reads
+// live from the driver, without adding watches or waiting for DCGM to refresh
+// watched fields.
 func GetDeviceInfo(gpuID uint) (Device, error) {
 	return getDeviceInfo(gpuID)
+}
+
+// GetDeviceIdentity returns a GPU's identity: its UUID, PCI bus ID, memory
+// sizes, power limit, identifiers, and whether DCGM supports it. Unlike
+// GetDeviceInfo it does not read CPU affinity, topology, or the PCIe link,
+// so CPUAffinityReading, MaxLinkGeneration, and MaxLinkWidth are Blank and
+// Topology is nil. Use it when only the identity is needed.
+func GetDeviceIdentity(gpuID uint) (Device, error) {
+	return getDeviceIdentity(gpuID)
 }
 
 // GetGPUStatus returns the entity status of the specified GPU
@@ -148,14 +162,20 @@ func GetGPUStatus(gpuID uint) EntityStatus {
 }
 
 // GetDeviceStatus returns current status information about the specified GPU.
-// Unavailable readings carry DCGM blank markers. Other per-field failures
-// and cleanup failures can return an error alongside the populated status.
+// Use Int64State or Float64State to check for unavailable readings.
+// DCGM can report a driver failure as a blank with status OK. In that
+// case the cause is unknown. Explicit field errors accompany the other readings.
 // A malformed field response returns an error.
+// It reads the fields straight from the driver with DCGM_FV_FLAG_LIVE_DATA, so
+// it adds no watch and does not wait for DCGM to refresh other watched fields.
 func GetDeviceStatus(gpuID uint) (DeviceStatus, error) {
 	return latestValuesForDevice(gpuID)
 }
 
-// GetDeviceTopology returns the topology (connectivity) information for the specified GPU
+// GetDeviceTopology returns the topology (connectivity) information for the
+// specified GPU. A peer bus ID DCGM reports as unavailable gives its state in
+// P2PLink.BusIDReading. A missing field, wrong type, empty string or missing
+// null terminator returns an error.
 func GetDeviceTopology(gpuID uint) ([]P2PLink, error) {
 	return getDeviceTopology(gpuID)
 }
