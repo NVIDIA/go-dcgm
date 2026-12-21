@@ -1561,6 +1561,14 @@ const (
 	DCGM_FI_DEV_NVLINK_TX_PER_LINK_BYTES_PER_SECOND Short = 1715
 	// DCGM_FI_DEV_NVLINK_RX_PER_LINK_BYTES_PER_SECOND represents Rates outside the nonnegative signed 64-bit range are published as blank.
 	DCGM_FI_DEV_NVLINK_RX_PER_LINK_BYTES_PER_SECOND Short = 1716
+	// DCGM_FI_DEV_NVLINK_ACTIVE_COUNT represents Number of NVLink lanes currently in the Up state on the GPU.
+	DCGM_FI_DEV_NVLINK_ACTIVE_COUNT Short = 1717
+	// DCGM_FI_DEV_NVLINK_INACTIVE_COUNT represents Number of supported NVLink lanes in the Down or Disabled state on the GPU.
+	DCGM_FI_DEV_NVLINK_INACTIVE_COUNT Short = 1718
+	// DCGM_FI_DEV_NVLINK_TOTAL_COUNT represents Total number of supported NVLink lanes on the GPU (active + inactive).
+	DCGM_FI_DEV_NVLINK_TOTAL_COUNT Short = 1719
+	// DCGM_FI_DEV_NVLINK_LINK_SPEED_BYTES_PER_SECOND represents Negotiated per-lane NVLink speed on the GPU in bytes per second.
+	DCGM_FI_DEV_NVLINK_LINK_SPEED_BYTES_PER_SECOND Short = 1720
 
 	// Deprecated DCGM field aliases retained for source compatibility.
 	// DCGM_FI_UNKNOWN is deprecated; use DCGM_FI_SYSTEM_FIELD_UNKNOWN.
@@ -3096,6 +3104,10 @@ var dcgmFields = map[string]Short{
 	"DCGM_FI_DEV_NVLINK_THROUGHPUT_PER_LINK_BYTES_PER_SECOND":           1714,
 	"DCGM_FI_DEV_NVLINK_TX_PER_LINK_BYTES_PER_SECOND":                   1715,
 	"DCGM_FI_DEV_NVLINK_RX_PER_LINK_BYTES_PER_SECOND":                   1716,
+	"DCGM_FI_DEV_NVLINK_ACTIVE_COUNT":                                   1717,
+	"DCGM_FI_DEV_NVLINK_INACTIVE_COUNT":                                 1718,
+	"DCGM_FI_DEV_NVLINK_TOTAL_COUNT":                                    1719,
+	"DCGM_FI_DEV_NVLINK_LINK_SPEED_BYTES_PER_SECOND":                    1720,
 }
 
 // legacyDCGMFields maps legacy field names to their IDs
